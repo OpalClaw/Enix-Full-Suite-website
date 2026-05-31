@@ -43,6 +43,8 @@ jobs:
           VITE_API_BASE_URL: "https://api.example.com"
           VITE_LEAD_API_URL: "https://leads.example.com"
           VITE_BACKEND_ENABLED: "true"
+          VITE_POSTHOG_KEY: ""
+          VITE_POSTHOG_HOST: "https://us.i.posthog.com"
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
@@ -96,12 +98,16 @@ jobs:
           DATABASE_URL: postgres://enix:enix@localhost:5432/enix_test
           NODE_ENV: test
       - name: Tests
-        run: npm test --if-present
+        run: |
+          export SETTINGS_ENCRYPTION_KEY="${SETTINGS_ENCRYPTION_KEY:-$(openssl rand -base64 32)}"
+          npm test --if-present
         env:
           DATABASE_URL: postgres://enix:enix@localhost:5432/enix_test
           NODE_ENV: test
           JWT_ACCESS_SECRET: ${{ secrets.TEST_JWT_ACCESS_SECRET || 'ci-test-access-secret-do-not-use-in-prod-32+chars' }}
           JWT_REFRESH_SECRET: ${{ secrets.TEST_JWT_REFRESH_SECRET || 'ci-test-refresh-secret-do-not-use-in-prod-32+chars' }}
+          SETTINGS_ENCRYPTION_KEY: ${{ secrets.TEST_SETTINGS_ENCRYPTION_KEY }}
+          METRICS_BEARER_TOKEN: ci-test-metrics-token-0123456789abcdef
 
   # ---------- Leads-API ----------
   leads-api:
