@@ -20,7 +20,7 @@
 import { Router } from "express";
 import express from "express";
 import { requireAuth } from "../auth/middleware.js";
-import { docGenLimiter } from "../middleware/rateLimits.js";
+import { docGenLimiter, dataLimiter } from "../middleware/rateLimits.js";
 import { NotFound, BadRequest, Forbidden } from "../utils/errors.js";
 import {
   uploadPdf,
@@ -30,6 +30,9 @@ import {
 } from "../services/storage.js";
 
 const router = Router();
+
+// Per-route rate limiting on every file endpoint (auth'd reads + writes).
+router.use(dataLimiter);
 
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20MB
 const EXT_BY_TYPE: Record<string, string> = {
@@ -84,11 +87,34 @@ router.get("/*key", requireAuth, async (req, res, next) => {
     const tenantId = req.user?.tenant_id;
     if (!tenantId) throw NotFound();
 
-    // Reconstruct the full key from the wildcard capture.
-    const captured = (req.params as Record<string, string | string[]>).key;
-    const key = Array.isArray(captured) ? captured.join("/") : String(captured ?? "");
-    const decoded = decodeURIComponent(key);
-    if (!decoded) throw NotFound();
+    // Reconstruct the full key from the wildcard capture. Express may hand us
+    // a string or string[] depending on the match; normalize to a flat string
+    // and reject anything that is not string-shaped (defends against
+    // parameter-tampering type confusion).
+    const captured: unknown = (req.params as Record<string, unknown>).key;
+    let key: string;
+    if (typeof captured === "string") {
+      key = captured;
+    } else if (Array.isArray(captured) && captured.every((s) => typeof s === "string")) {
+      key = (captured as string[]).join("/");
+    } else {
+      throw NotFound();
+    }
+
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(key);
+    } catch {
+      // Malformed percent-encoding — treat as non-existent, never throw 500.
+      throw NotFound();
+    }
+    if (!decoded || decoded.includes("\0")) throw NotFound();
+
+    // Allowlist the key shape: tenant-scoped path segments only. No traversal,
+    // no absolute paths, no exotic characters that could confuse the S3 key.
+    if (decoded.includes("..") || decoded.startsWith("/") || !/^[A-Za-z0-9/_.-]+$/.test(decoded)) {
+      throw NotFound();
+    }
 
     // Structural tenant isolation: the leading segment MUST be the caller's
     // tenant id. Anything else is treated as non-existent (no existence oracle).

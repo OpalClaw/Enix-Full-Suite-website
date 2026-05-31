@@ -34,8 +34,12 @@ import { sendEmail } from "../services/email.js";
 import { materialOrdersPlacedTotal } from "../services/metrics.js";
 import { trackEvent } from "../services/posthog.js";
 import { ROOFING_DEFAULTS } from "../config/roofingConstants.js";
+import { dataLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
+
+// Rate-limit the order pipeline (draft + the financial confirm gate).
+router.use(dataLimiter);
 
 // Roles allowed to DRAFT (per Phase 7 spec). Confirm is admin/manager ONLY.
 const WRITE = [

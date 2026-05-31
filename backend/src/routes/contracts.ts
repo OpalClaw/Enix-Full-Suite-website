@@ -13,7 +13,7 @@ import { NotFound, BadRequest } from "../utils/errors.js";
 import * as documensoService from "../services/documenso.js";
 import * as storage from "../services/storage.js";
 import { verifyWebhook } from "../middleware/webhook.js";
-import { webhookLimiter } from "../middleware/rateLimits.js";
+import { webhookLimiter, dataLimiter } from "../middleware/rateLimits.js";
 import { contractsSignedTotal } from "../services/metrics.js";
 import { trackEvent } from "../services/posthog.js";
 import { logger } from "../utils/logger.js";
@@ -172,7 +172,7 @@ function wrap(text: string, perLine: number): string[] {
   return out;
 }
 
-router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async (req, res, next) => {
+router.post("/:id/send-for-signature", requireAuth, dataLimiter, requireRole(...WRITE), async (req, res, next) => {
   try {
     const data = sendContractSchema.parse(req.body);
     const [contract] = await db.select().from(schema.contracts).where(eq(schema.contracts.id, String(req.params.id))).limit(1);
@@ -236,7 +236,7 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
   }
 });
 
-router.get("/:id/signature-status", requireAuth, requireRole(...READ), async (req, res, next) => {
+router.get("/:id/signature-status", requireAuth, dataLimiter, requireRole(...READ), async (req, res, next) => {
   try {
     const [contract] = await db.select().from(schema.contracts).where(eq(schema.contracts.id, String(req.params.id))).limit(1);
     if (!contract) throw NotFound();

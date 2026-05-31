@@ -11,7 +11,6 @@
 // =============================================================================
 import { getAirtableConfig, type AirtableConfig } from "./settings.js";
 import { ServiceUnavailable } from "../utils/errors.js";
-import { logger } from "../utils/logger.js";
 
 const API_BASE = "https://api.airtable.com/v0";
 

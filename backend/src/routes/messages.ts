@@ -14,6 +14,7 @@ import { NotFound, BadRequest } from "../utils/errors.js";
 import * as twilioService from "../services/twilio.js";
 import * as emailService from "../services/email.js";
 import { logger } from "../utils/logger.js";
+import { dataLimiter, webhookLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
@@ -72,7 +73,7 @@ router.post("/", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next
 });
 
 // ---- SMS via Twilio ---------------------------------------------------------
-router.post("/send-sms", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/send-sms", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = sendSmsSchema.parse(req.body);
     const sent = await twilioService.sendSms({ to: data.to, body: data.body });
@@ -99,7 +100,7 @@ router.post("/send-sms", requireAuth, requireRole(...WRITE_ROLES), async (req, r
 });
 
 // ---- Email via Mailgun/SMTP -------------------------------------------------
-router.post("/email", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/email", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = sendMessageEmailSchema.parse(req.body);
     const safeText = data.body;
@@ -136,7 +137,7 @@ router.post("/email", requireAuth, requireRole(...WRITE_ROLES), async (req, res,
 });
 
 // ---- Voice via Twilio -------------------------------------------------------
-router.post("/call", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/call", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = initiateCallSchema.parse(req.body);
     const call = await twilioService.initiateCall({ to: data.to, twimlUrl: data.twiml_url });
@@ -165,6 +166,7 @@ router.post("/call", requireAuth, requireRole(...WRITE_ROLES), async (req, res, 
 // Mounted as urlencoded — Twilio posts application/x-www-form-urlencoded.
 router.post(
   "/twilio-webhook",
+  webhookLimiter,
   express.urlencoded({ extended: false }),
   async (req, res, next) => {
     try {

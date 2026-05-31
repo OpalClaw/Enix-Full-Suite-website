@@ -18,6 +18,7 @@ import * as googleCalendar from "../services/googleCalendar.js";
 import * as airtable from "../services/airtable.js";
 import { integrationHealthStatus } from "../services/metrics.js";
 import { NotFound } from "../utils/errors.js";
+import { dataLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
@@ -77,6 +78,7 @@ async function collectHealth(): Promise<Record<string, PingResult>> {
 router.get(
   "/status/integrations",
   requireAuth,
+  dataLimiter,
   requireRole("admin", "manager"),
   async (_req, res, next) => {
     try {
