@@ -157,25 +157,19 @@ export async function getTwilioConfig(): Promise<TwilioConfig> {
   });
 }
 
-export interface DocusignConfig {
-  integration_key: string;
-  user_id: string;
-  account_id: string;
-  base_path: string;
-  private_key: string;
+export interface DocumensoConfig {
+  api_key: string;
+  api_base: string;
   webhook_secret?: string;
   enabled?: boolean;
 }
 
-export async function getDocusignConfig(): Promise<DocusignConfig> {
-  return getSettingOrEnv<DocusignConfig>("integration.docusign", {
-    integration_key: process.env.DOCUSIGN_INTEGRATION_KEY ?? "",
-    user_id: process.env.DOCUSIGN_USER_ID ?? "",
-    account_id: process.env.DOCUSIGN_ACCOUNT_ID ?? "",
-    base_path: process.env.DOCUSIGN_BASE_PATH ?? "https://demo.docusign.net/restapi",
-    private_key: process.env.DOCUSIGN_PRIVATE_KEY ?? "",
-    webhook_secret: process.env.DOCUSIGN_WEBHOOK_SECRET,
-    enabled: !!process.env.DOCUSIGN_INTEGRATION_KEY,
+export async function getDocumensoConfig(): Promise<DocumensoConfig> {
+  return getSettingOrEnv<DocumensoConfig>("integration.documenso", {
+    api_key: process.env.DOCUMENSO_API_KEY ?? "",
+    api_base: process.env.DOCUMENSO_API_BASE ?? "https://app.documenso.com/api/v2",
+    webhook_secret: process.env.DOCUMENSO_WEBHOOK_SECRET,
+    enabled: false,
   });
 }
 

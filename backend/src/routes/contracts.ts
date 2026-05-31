@@ -1,5 +1,4 @@
 import { Router } from "express";
-import express from "express";
 import { desc, eq, sql } from "drizzle-orm";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { db, schema } from "../db/index.js";
@@ -11,7 +10,10 @@ import {
   sendContractSchema,
 } from "../validators/schemas.js";
 import { NotFound, BadRequest } from "../utils/errors.js";
-import * as docusignService from "../services/docusign.js";
+import * as documensoService from "../services/documenso.js";
+import { verifyWebhook } from "../middleware/webhook.js";
+import { webhookLimiter } from "../middleware/rateLimits.js";
+import { contractsSignedTotal } from "../services/metrics.js";
 import { logger } from "../utils/logger.js";
 
 const router = Router();
@@ -100,7 +102,7 @@ router.delete("/:id", requireAuth, requireRole("admin"), async (req, res, next) 
 });
 
 // ---------------------------------------------------------------------------
-// DocuSign — send for signature
+// Documenso — send for signature
 // ---------------------------------------------------------------------------
 async function renderContractPdf(contract: any): Promise<Uint8Array> {
   const pdf = await PDFDocument.create();
@@ -139,15 +141,16 @@ async function renderContractPdf(contract: any): Promise<Uint8Array> {
     }
   }
 
-  // Anchor strings for DocuSign signHere tabs
+  // Visible signature lines. Documenso places SIGNATURE/DATE fields by
+  // coordinate (see documenso.fieldsForSigner) lined up with these.
   y = 160;
   page.drawText("Customer signature:", { x: 50, y, size: 10, font: fontBold });
-  page.drawText("/SIG_CLIENT/", { x: 200, y, size: 10, font, color: rgb(1, 1, 1) });
-  page.drawText("Date: /DATE_CLIENT/", { x: 400, y, size: 10, font, color: rgb(1, 1, 1) });
+  page.drawText("__________________________", { x: 200, y: y - 2, size: 10, font });
+  page.drawText("Date: ____________", { x: 400, y, size: 10, font });
   y -= 60;
   page.drawText("Enix Exteriors representative:", { x: 50, y, size: 10, font: fontBold });
-  page.drawText("/SIG_BUSINESS/", { x: 230, y, size: 10, font, color: rgb(1, 1, 1) });
-  page.drawText("Date: /DATE_BUSINESS/", { x: 400, y, size: 10, font, color: rgb(1, 1, 1) });
+  page.drawText("__________________________", { x: 230, y: y - 2, size: 10, font });
+  page.drawText("Date: ____________", { x: 400, y, size: 10, font });
 
   return pdf.save();
 }
@@ -179,7 +182,7 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
 
     const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol;
     const host = req.get("host");
-    const webhookUrl = `${proto}://${host}/api/contracts/docusign-webhook`;
+    const webhookUrl = `${proto}://${host}/api/contracts/documenso-webhook`;
 
     const signers = [
       { email: data.signer_email, name: data.signer_name, recipientId: "1" },
@@ -188,7 +191,7 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
       signers.push({ email: data.cc_business_email, name: data.cc_business_name, recipientId: "2" });
     }
 
-    const env = await docusignService.sendEnvelope({
+    const env = await documensoService.sendEnvelope({
       documentBase64,
       documentName: `Contract-${contract.contract_number}.pdf`,
       emailSubject: data.subject ?? `Contract ${contract.contract_number} — Enix Exteriors`,
@@ -200,9 +203,9 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
     const [updated] = await db
       .update(schema.contracts)
       .set({
-        docusign_envelope_id: env.envelopeId,
-        docusign_status: env.status,
-        docusign_last_event_at: new Date(),
+        documenso_document_id: env.envelopeId,
+        documenso_status: env.status,
+        documenso_last_event_at: new Date(),
         status: "pending_signature",
         updated_at: new Date(),
       })
@@ -215,50 +218,68 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
   }
 });
 
-router.get("/:id/docusign-status", requireAuth, requireRole(...READ), async (req, res, next) => {
+router.get("/:id/signature-status", requireAuth, requireRole(...READ), async (req, res, next) => {
   try {
     const [contract] = await db.select().from(schema.contracts).where(eq(schema.contracts.id, String(req.params.id))).limit(1);
     if (!contract) throw NotFound();
-    if (!contract.docusign_envelope_id) throw BadRequest("Contract has not been sent for signature");
-    const status = await docusignService.getEnvelopeStatus(contract.docusign_envelope_id);
+    if (!contract.documenso_document_id) throw BadRequest("Contract has not been sent for signature");
+    const status = await documensoService.getEnvelopeStatus(contract.documenso_document_id);
     res.json(status);
   } catch (e) {
     next(e);
   }
 });
 
-// DocuSign Connect webhook — public endpoint, signature-verified.
-// Express raw body required for HMAC verification.
+// Documenso webhook — public endpoint, secret-verified via X-Documenso-Secret.
+// Idempotency + rate limiting via the Phase 3 webhook infrastructure. The
+// global express.json parser already stashed req.rawBody for verification.
 router.post(
-  "/docusign-webhook",
-  express.raw({ type: "*/*", limit: "5mb" }),
+  "/documenso-webhook",
+  webhookLimiter,
+  verifyWebhook({
+    provider: "documenso",
+    verifyFn: (raw, req) => documensoService.verifyWebhookHmac(raw, req.header("x-documenso-secret")),
+    eventIdFn: (req) => {
+      const body = req.body as { event?: string; payload?: { id?: string | number } };
+      const docId = body?.payload?.id;
+      const evt = body?.event ?? "";
+      // event_id must be unique per delivered event: combine document id + event.
+      return docId !== undefined ? `${docId}:${evt}` : "";
+    },
+  }),
   async (req, res, next) => {
     try {
-      const signature = req.header("x-docusign-signature-1");
-      const raw = req.body as Buffer;
-      const ok = await docusignService.verifyWebhookHmac(signature, raw);
-      if (!ok) throw BadRequest("Invalid DocuSign signature");
-
-      const payload = JSON.parse(raw.toString("utf8")) as {
+      const body = req.body as {
         event?: string;
-        data?: { envelopeId?: string; envelopeSummary?: { status?: string } };
+        payload?: { id?: string | number; status?: string; completedAt?: string };
       };
-      const envelopeId = payload?.data?.envelopeId;
-      const status = payload?.data?.envelopeSummary?.status ?? payload?.event ?? "unknown";
-      if (envelopeId) {
-        const update: any = { docusign_status: status, docusign_last_event_at: new Date() };
-        if (status === "completed") {
+      const documentId = body?.payload?.id;
+      const event = body?.event ?? "";
+      const status = body?.payload?.status ?? event ?? "unknown";
+
+      if (documentId !== undefined && documentId !== null) {
+        const update: Record<string, unknown> = {
+          documenso_status: status,
+          documenso_last_event_at: new Date(),
+        };
+        const isCompleted =
+          event === "DOCUMENT_COMPLETED" || String(status).toUpperCase() === "COMPLETED";
+        if (isCompleted) {
           update.signed = true;
-          update.signed_at = new Date();
+          update.signed_at = body?.payload?.completedAt ? new Date(body.payload.completedAt) : new Date();
           update.status = "signed";
         }
-        await db
+        const result = await db
           .update(schema.contracts)
           .set(update)
-          .where(eq(schema.contracts.docusign_envelope_id, envelopeId));
-        logger.info({ envelopeId, status }, "docusign webhook applied");
+          .where(eq(schema.contracts.documenso_document_id, String(documentId)))
+          .returning({ id: schema.contracts.id });
+        if (isCompleted && result.length > 0) {
+          contractsSignedTotal.inc();
+        }
+        logger.info({ documentId: String(documentId), status, event }, "documenso webhook applied");
       }
-      res.json({ ok: true });
+      res.json({ received: true });
     } catch (e) {
       next(e);
     }

@@ -60,6 +60,8 @@ surfaces.
 | Prototype pollution via JSON body | Zod `.strict()` rejects `__proto__`, `constructor`, unknown fields. |
 | Document tampering at rest | Server-stored hash; SmartDocs signing records each signature event with IP + UA + timestamp into the `signature_events` table. |
 | Leads.json corruption (race) | Serialized writes via in-process mutex + atomic temp+rename. Test: 100 concurrent writes. |
+| Inbound webhook forgery / replay | `verifyWebhook` middleware: provider signature/secret verified (constant-time), timestamp freshness window (default 300s) rejects replays, and a `webhook_events (provider, event_id)` unique ledger makes processing idempotent (duplicates 200 no-op). Rate-limited at 120/min/IP. |
+| Backend↔Documenso boundary | TLS to the Documenso API; webhooks verified via constant-time compare of the `X-Documenso-Secret` header against the stored secret. Contract status only advances to `signed` from a verified `DOCUMENT_COMPLETED` webhook, never from client input. |
 
 ### Repudiation
 

@@ -7,7 +7,7 @@ import {
   upsertSetting,
 } from "../services/settings.js";
 import * as twilio from "../services/twilio.js";
-import * as docusign from "../services/docusign.js";
+import * as documenso from "../services/documenso.js";
 import * as email from "../services/email.js";
 import * as eagleview from "../services/eagleview.js";
 import * as quickbooks from "../services/quickbooks.js";
@@ -55,7 +55,7 @@ router.get("/status/integrations", requireAuth, requireRole("admin", "manager"),
   try {
     const [tw, ds, em, ev, qb, abc] = await Promise.all([
       twilio.ping(),
-      docusign.ping(),
+      documenso.ping(),
       email.ping(),
       eagleview.ping(),
       quickbooks.ping(),
@@ -63,7 +63,7 @@ router.get("/status/integrations", requireAuth, requireRole("admin", "manager"),
     ]);
     res.json({
       twilio: tw,
-      docusign: ds,
+      documenso: ds,
       smtp: em,
       eagleview: ev,
       quickbooks: qb,

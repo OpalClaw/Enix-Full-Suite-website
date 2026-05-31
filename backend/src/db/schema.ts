@@ -175,6 +175,7 @@ export const jobs = pgTable("jobs", {
   project_manager_id: uuid("project_manager_id").references(() => users.id, { onDelete: "set null" }),
   crew_id: uuid("crew_id"),
   lead_id: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+  eagleview_report_id: uuid("eagleview_report_id"),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -351,16 +352,16 @@ export const contracts = pgTable("contracts", {
   terms: text("terms"),
   body_content: jsonb("body_content").$type<Record<string, unknown>>().default({}),
   line_items: jsonb("line_items").$type<unknown[]>().default(sql`'[]'::jsonb`),
-  docusign_envelope_id: varchar("docusign_envelope_id", { length: 100 }),
-  docusign_status: varchar("docusign_status", { length: 50 }),
-  docusign_last_event_at: timestamp("docusign_last_event_at", { withTimezone: true }),
+  documenso_document_id: varchar("documenso_document_id", { length: 100 }),
+  documenso_status: varchar("documenso_status", { length: 50 }),
+  documenso_last_event_at: timestamp("documenso_last_event_at", { withTimezone: true }),
   created_by: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   jobIdx: index("contracts_job_idx").on(t.job_id),
   statusIdx: index("contracts_status_idx").on(t.status),
-  envelopeIdx: index("contracts_docusign_envelope_idx").on(t.docusign_envelope_id),
+  envelopeIdx: index("contracts_documenso_document_idx").on(t.documenso_document_id),
 }));
 
 export const proposals = pgTable("proposals", {
@@ -427,6 +428,7 @@ export const appointments = pgTable("appointments", {
   notes: text("notes"),
   status: varchar("status", { length: 50 }).notNull().default("scheduled"),
   reminder_sent: boolean("reminder_sent").notNull().default(false),
+  google_event_id: varchar("google_event_id", { length: 200 }),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -694,6 +696,8 @@ export const materials = pgTable("materials", {
   quantity: numeric("quantity", { precision: 10, scale: 2 }),
   unit: varchar("unit", { length: 50 }),
   unit_cost: numeric("unit_cost", { precision: 14, scale: 4 }),
+  abc_supply_order_id: varchar("abc_supply_order_id", { length: 100 }),
+  order_status: varchar("order_status", { length: 30 }).notNull().default("draft"),
   ordered_at: timestamp("ordered_at", { withTimezone: true }),
   delivered_at: timestamp("delivered_at", { withTimezone: true }),
 });
@@ -747,6 +751,15 @@ export const app_settings = pgTable("app_settings", {
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
   keyIdx: uniqueIndex("app_settings_key_idx").on(t.key),
+}));
+
+export const webhook_events = pgTable("webhook_events", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  provider: text("provider").notNull(),
+  event_id: text("event_id").notNull(),
+  received_at: timestamp("received_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => ({
+  providerEventIdx: uniqueIndex("webhook_events_provider_event_idx").on(t.provider, t.event_id),
 }));
 
 /* ============================================================

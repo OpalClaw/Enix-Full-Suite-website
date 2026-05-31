@@ -54,9 +54,9 @@ account is told to redeploy.
 - [✓] Phase 0 — Audit + baseline + branch + task log
 - [✓] Phase 1 — Encrypt credentials at rest (AES-256-GCM) + logger redact + backfill
 - [✓] Phase 2 — Observability (PostHog error capture + Prometheus/Grafana) + metrics gate
-- [→] Phase 3 — Webhook infrastructure (raw body, HMAC verify, idempotency, limiter)
-- [ ] Phase 4 — DocuSign → Documenso full sweep
-- [ ] Phase 5 — SMTP → Mailgun (+ webhook, do-not-contact)
+- [✓] Phase 3 — Webhook infrastructure (raw body, verify helper, idempotency, limiter)
+- [✓] Phase 4 — DocuSign → Documenso full sweep (service, contracts, schema, migration)
+- [→] Phase 5 — SMTP → Mailgun (email transport + webhook)
 - [ ] Phase 6 — Cloudflare R2 object storage (tenant-scoped)
 - [ ] Phase 7 — EagleView → Materials → ABC Supply ordering bridge
 - [ ] Phase 8 — Google Calendar two-way sync
@@ -113,6 +113,32 @@ account is told to redeploy.
   build OK, 23/23 tests, runtime prod smoke (health 200; /metrics 200 loopback,
   200 w/token, 401 no/wrong token from public IP). deps: posthog-node@5.35.6,
   prom-client@15.1.3.
+- [✓] Phase 3: Added rawBody verify hook to global express.json AND urlencoded
+  parsers (+ Request.rawBody/webhookEventId augmentation). `middleware/webhook.ts`
+  verifyWebhook(): raw-body 400, signature 401 (constant-time via provider verifyFn),
+  timestamp freshness 401, idempotency via webhook_events (provider,event_id) UNIQUE
+  with 42P01 fail-open pre-migration. webhookLimiter already added in Phase 2 hardening.
+  Created migration 0005 EARLY (Phase 3 + later phases all depend on its
+  webhook_events table + column changes; per prompt it ships in this PR). 6 boundary
+  tests (valid/forged/missing-body/expired/duplicate/table-missing). VERIFIED 35/35.
+- [✓] Phase 4: `services/documenso.ts` (Documenso public REST API v2, verified live at
+  docs.documenso.com). DEVIATION FROM PROMPT (verified, intentional): Documenso does
+  NOT HMAC-sign webhooks — it echoes the secret in the `X-Documenso-Secret` header,
+  verified by constant-time compare. Implemented the ACTUAL documented method, not the
+  prompt's assumed HMAC-SHA256. Also: auth header is the RAW api token (no "Bearer");
+  envelope create+recipients+fields in one multipart POST /envelope/create then
+  /distribute; field positions are PERCENTAGES not points. sendEnvelope signature
+  preserved so contracts.ts stayed minimal. contracts.ts: removed white-on-white anchor
+  strings → visible signature/date lines; routes /documenso-webhook (on verifyWebhook,
+  provider "documenso", event_id=docId:event) + /:id/signature-status; flips contract to
+  signed + increments contractsSignedTotal on DOCUMENT_COMPLETED. schema.ts: docusign_*
+  → documenso_* columns + index. migration 0005: idempotent column/index renames (guarded
+  DO blocks), materials ordering cols, appointments.google_event_id, jobs.eagleview_report_id,
+  webhook_events table, AND app_settings integration.docusign → integration.documenso row
+  migration. Deleted docusign.ts + docusign-esign.d.ts; removed docusign-esign dep.
+  VERIFIED: full migration chain fresh-applies + idempotent on re-run; settings row
+  migrated to documenso shape; grep docusign in src/*.ts (excl migrations) = ZERO;
+  typecheck 0, build OK, 35/35 tests.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -129,3 +155,11 @@ account is told to redeploy.
   changes. `/metrics` and PostHog capture simply disappear; no data migration to undo.
   The AccessClaims `tenant_id` add is backward-compatible (optional claim), so already-
   issued tokens keep verifying either way.
+- Phase 3: revert webhook.ts, the index.ts verify hooks, and the rate-limit webhook
+  addition. The webhook_events table (in 0005) can stay — it is inert without the
+  middleware. No data loss.
+- Phase 4: Documenso replaces DocuSign. To roll back, restore docusign.ts +
+  docusign-esign.d.ts + the dep, revert contracts.ts/settings.ts/schema.ts, and write a
+  down-migration renaming documenso_* columns back to docusign_* and the settings key
+  back to integration.docusign. Migration 0005's renames are the only destructive part;
+  everything else is additive (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS).
