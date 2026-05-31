@@ -56,8 +56,8 @@ account is told to redeploy.
 - [✓] Phase 2 — Observability (PostHog error capture + Prometheus/Grafana) + metrics gate
 - [✓] Phase 3 — Webhook infrastructure (raw body, verify helper, idempotency, limiter)
 - [✓] Phase 4 — DocuSign → Documenso full sweep (service, contracts, schema, migration)
-- [→] Phase 5 — SMTP → Mailgun (email transport + webhook)
-- [ ] Phase 6 — Cloudflare R2 object storage (tenant-scoped)
+- [✓] Phase 5 — SMTP → Mailgun (REST transport + signed webhook + do-not-contact)
+- [→] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped)
 - [ ] Phase 7 — EagleView → Materials → ABC Supply ordering bridge
 - [ ] Phase 8 — Google Calendar two-way sync
 - [ ] Phase 9 — Airtable one-way mirror
@@ -139,6 +139,16 @@ account is told to redeploy.
   VERIFIED: full migration chain fresh-applies + idempotent on re-run; settings row
   migrated to documenso shape; grep docusign in src/*.ts (excl migrations) = ZERO;
   typecheck 0, build OK, 35/35 tests.
+- [✓] Phase 5: email.ts rewritten to Mailgun REST (x-www-form-urlencoded, Basic auth
+  api:key) PRESERVING SendEmailArgs/sendEmail/ping; SMTP nodemailer retained as
+  fallback when MAILGUN_API_KEY unset (one-line deprecation log). getMailgunConfig
+  accessor (api_key+webhook_secret are SECRET_FIELDS). verifyMailgunSignature =
+  HMAC-SHA256(timestamp+token) constant-time (verified against Mailgun securing-webhooks
+  docs). routes/integrations/mailgun.ts mounted /api/integrations/mailgun on the Phase 3
+  helper; complaint OR permanent failure → do_not_contact on matching customer+lead +
+  activity_log entry. Added do_not_contact columns (customers, leads) in 0005 + schema.
+  NOTE: Mailgun has no permanent free tier (Flex 100/day×30d). VERIFIED: migrate fresh,
+  do_not_contact cols present, build OK, 41/41 tests.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -163,3 +173,5 @@ account is told to redeploy.
   down-migration renaming documenso_* columns back to docusign_* and the settings key
   back to integration.docusign. Migration 0005's renames are the only destructive part;
   everything else is additive (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS).
+- Phase 5: revert email.ts (SMTP path is intact in history) + delete the mailgun router
+  + unmount it. do_not_contact columns are additive and can stay. No data loss.

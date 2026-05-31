@@ -109,6 +109,7 @@ export const customers = pgTable("customers", {
   zip: varchar("zip", { length: 20 }),
   property_type: propertyTypeEnum("property_type").notNull().default("residential"),
   notes: text("notes"),
+  do_not_contact: boolean("do_not_contact").notNull().default(false),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({
@@ -144,6 +145,7 @@ export const leads = pgTable("leads", {
   converted_at: timestamp("converted_at", { withTimezone: true }),
   customer_id: uuid("customer_id").references(() => customers.id, { onDelete: "set null" }),
   metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
+  do_not_contact: boolean("do_not_contact").notNull().default(false),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => ({

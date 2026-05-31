@@ -197,6 +197,28 @@ export async function getSmtpConfig(): Promise<SmtpConfig> {
   });
 }
 
+export interface MailgunConfig {
+  api_key: string;
+  domain: string;
+  base_url: string;
+  from_address: string;
+  from_name: string;
+  webhook_secret?: string;
+  enabled?: boolean;
+}
+
+export async function getMailgunConfig(): Promise<MailgunConfig> {
+  return getSettingOrEnv<MailgunConfig>("integration.mailgun", {
+    api_key: process.env.MAILGUN_API_KEY ?? "",
+    domain: process.env.MAILGUN_DOMAIN ?? "",
+    base_url: process.env.MAILGUN_BASE_URL ?? "https://api.mailgun.net",
+    from_address: process.env.MAILGUN_FROM_ADDRESS ?? "",
+    from_name: process.env.MAILGUN_FROM_NAME ?? "Enix Exteriors",
+    webhook_secret: process.env.MAILGUN_WEBHOOK_SECRET,
+    enabled: !!process.env.MAILGUN_API_KEY,
+  });
+}
+
 export interface EagleViewConfig {
   client_id: string;
   client_secret: string;

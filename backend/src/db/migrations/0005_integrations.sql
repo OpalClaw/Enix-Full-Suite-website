@@ -44,6 +44,10 @@ ALTER TABLE appointments ADD COLUMN IF NOT EXISTS google_event_id varchar(200);
 -- ---- jobs: convenience link to the chosen eagleview report (nullable) ----
 ALTER TABLE jobs ADD COLUMN IF NOT EXISTS eagleview_report_id uuid;
 
+-- ---- email deliverability suppression (Mailgun complaints / hard bounces) --
+ALTER TABLE customers ADD COLUMN IF NOT EXISTS do_not_contact boolean NOT NULL DEFAULT false;
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS do_not_contact boolean NOT NULL DEFAULT false;
+
 -- ---- webhook idempotency ledger -----------------------------------------
 CREATE TABLE IF NOT EXISTS webhook_events (
   id          uuid PRIMARY KEY DEFAULT gen_random_uuid(),
