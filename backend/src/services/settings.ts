@@ -280,3 +280,20 @@ export async function getPosthogConfig(): Promise<PosthogConfig> {
     enabled: !!process.env.POSTHOG_API_KEY,
   });
 }
+
+export interface StorageConfig {
+  account_id: string;
+  access_key_id: string;
+  secret_access_key: string;
+  bucket_name: string;
+  enabled?: boolean;
+}
+export async function getStorageConfig(): Promise<StorageConfig> {
+  return getSettingOrEnv<StorageConfig>("integration.storage", {
+    account_id: process.env.R2_ACCOUNT_ID ?? "",
+    access_key_id: process.env.R2_ACCESS_KEY_ID ?? "",
+    secret_access_key: process.env.R2_SECRET_ACCESS_KEY ?? "",
+    bucket_name: process.env.R2_BUCKET_NAME ?? "",
+    enabled: false,
+  });
+}

@@ -57,8 +57,8 @@ account is told to redeploy.
 - [✓] Phase 3 — Webhook infrastructure (raw body, verify helper, idempotency, limiter)
 - [✓] Phase 4 — DocuSign → Documenso full sweep (service, contracts, schema, migration)
 - [✓] Phase 5 — SMTP → Mailgun (REST transport + signed webhook + do-not-contact)
-- [→] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped)
-- [ ] Phase 7 — EagleView → Materials → ABC Supply ordering bridge
+- [✓] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped keys, presigned GET)
+- [→] Phase 7 — EagleView → materials → ABC Supply ordering bridge
 - [ ] Phase 8 — Google Calendar two-way sync
 - [ ] Phase 9 — Airtable one-way mirror
 - [ ] Phase 10 — PostHog product analytics (backend + frontend)
@@ -150,6 +150,17 @@ account is told to redeploy.
   NOTE: Mailgun has no permanent free tier (Flex 100/day×30d). VERIFIED: migrate fresh,
   do_not_contact cols present, build OK, 41/41 tests.
 
+- [✓] Phase 6: storage.ts (R2 via @aws-sdk/client-s3 3.1057.0 + s3-request-presigner;
+  region auto, path-style, private bucket; cached client keyed on creds). files.ts route:
+  GET /api/files/*key asserts leading key segment === req.user.tenant_id else 404 (no
+  existence oracle), 302 to a 300s presigned URL; POST /api/files/upload (express.raw,
+  content-type allowlist pdf/jpeg/png, 20MB cap) stores under caller tenant prefix.
+  document_key cols on contracts+estimates (0005). contracts send flow best-effort uploads
+  the rendered PDF to R2 (never blocks signing). 6 boundary tests (cross-tenant 404 + never
+  signs, no-tenant 404, 401 unauth, disallowed type rejected, happy-path upload). VERIFIED:
+  tc 0, build OK, 47/47.
+- [→] Phase 7 in progress.
+
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
   does). Not part of the prompt's per-phase gate (typecheck+build+test). Defer adding
@@ -175,3 +186,4 @@ account is told to redeploy.
   everything else is additive (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS).
 - Phase 5: revert email.ts (SMTP path is intact in history) + delete the mailgun router
   + unmount it. do_not_contact columns are additive and can stay. No data loss.
+- Phase 6: revert storage.ts and files.ts.

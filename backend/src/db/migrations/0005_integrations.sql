@@ -34,6 +34,10 @@ BEGIN
   END IF;
 END $$;
 
+-- ---- R2 object keys for generated PDFs ----------------------------------
+ALTER TABLE contracts ADD COLUMN IF NOT EXISTS document_key varchar(500);
+ALTER TABLE estimates ADD COLUMN IF NOT EXISTS document_key varchar(500);
+
 -- ---- materials: ordering bridge -----------------------------------------
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS abc_supply_order_id varchar(100);
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS order_status varchar(30) NOT NULL DEFAULT 'draft';

@@ -81,6 +81,7 @@ surfaces.
 | Stack trace exposure | Error handler returns generic `internal_error` with correlation ID; stack only in server logs. |
 | CSV injection in admin exports | Leading `=`, `+`, `-`, `@`, TAB, CR are prefixed with `'`. RFC 4180 quoting otherwise. |
 | Path traversal on documents | Document lookups are by UUID, never by path. Server-side document path is constructed `documents/<tenant_id>/<doc_id>.pdf` — no user input in filesystem path. |
+| R2 storage boundary | Private bucket, cross-tenant blocked by leading-prefix assertion (404 not 403, no existence oracle), short-lived presigned GET URLs (300s), upload content-type allowlist + 20MB cap. |
 
 ### Denial of service
 

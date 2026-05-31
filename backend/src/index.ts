@@ -55,6 +55,7 @@ import reviewsRouter from "./routes/reviews.js";
 import paymentsRouter from "./routes/payments.js";
 import settingsRouter from "./routes/settings.js";
 import mailgunRouter from "./routes/integrations/mailgun.js";
+import filesRouter from "./routes/files.js";
 
 const app = express();
 
@@ -262,6 +263,7 @@ app.use("/api/reviews", reviewsRouter);
 app.use("/api/payments", paymentsRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/integrations/mailgun", mailgunRouter);
+app.use("/api/files", filesRouter);
 
 // ---- 10. 404 + error handlers (MUST be last) ----
 app.use(notFoundHandler);

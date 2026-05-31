@@ -11,6 +11,7 @@ import {
 } from "../validators/schemas.js";
 import { NotFound, BadRequest } from "../utils/errors.js";
 import * as documensoService from "../services/documenso.js";
+import * as storage from "../services/storage.js";
 import { verifyWebhook } from "../middleware/webhook.js";
 import { webhookLimiter } from "../middleware/rateLimits.js";
 import { contractsSignedTotal } from "../services/metrics.js";
@@ -180,6 +181,20 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
     const pdfBytes = await renderContractPdf(contract);
     const documentBase64 = Buffer.from(pdfBytes).toString("base64");
 
+    // Best-effort: persist the generated PDF to R2 under the tenant prefix.
+    // A storage outage must never block sending a contract for signature.
+    let documentKey: string | undefined;
+    const tenantId = req.user?.tenant_id;
+    if (tenantId) {
+      try {
+        const key = storage.buildKey(tenantId, "contracts", contract.id, `Contract-${contract.contract_number}.pdf`);
+        await storage.uploadPdf(key, pdfBytes, "application/pdf");
+        documentKey = key;
+      } catch (err) {
+        logger.warn({ err, contractId: contract.id }, "contract PDF upload to R2 failed (non-blocking)");
+      }
+    }
+
     const proto = (req.headers["x-forwarded-proto"] as string) || req.protocol;
     const host = req.get("host");
     const webhookUrl = `${proto}://${host}/api/contracts/documenso-webhook`;
@@ -206,6 +221,7 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
         documenso_document_id: env.envelopeId,
         documenso_status: env.status,
         documenso_last_event_at: new Date(),
+        ...(documentKey ? { document_key: documentKey } : {}),
         status: "pending_signature",
         updated_at: new Date(),
       })
