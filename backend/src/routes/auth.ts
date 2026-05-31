@@ -40,6 +40,7 @@ import {
   LOCKOUT_DURATION_MS,
 } from "../auth/lockout.js";
 import { setAuthCookies, clearAuthCookies } from "../services/cookies.js";
+import { trackEvent } from "../services/posthog.js";
 import { Unauthorized, Conflict, NotFound, HttpError, BadRequest, Forbidden } from "../utils/errors.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { authLimiter } from "../middleware/rateLimits.js";
@@ -96,6 +97,7 @@ router.post("/register", async (req, res, next) => {
         role: "client",
       })
       .returning();
+    trackEvent(user.id, "user_registered", { role: user.role });
     res.status(201).json({ id: user.id, email: user.email, role: user.role });
   } catch (e) {
     next(e);
@@ -140,6 +142,7 @@ router.post("/login", async (req, res, next) => {
 
     if (!credsOk) {
       const status = await recordFailure(user.id);
+      trackEvent(user.id, "login_failed", { reason: "bad_password" });
       if (status.locked) {
         res.setHeader("Retry-After", String(status.retryAfterSeconds));
         throw new HttpError(
@@ -156,6 +159,7 @@ router.post("/login", async (req, res, next) => {
 
     // Success path
     await recordSuccess(user.id);
+    trackEvent(user.id, "user_logged_in", { role: user.role });
 
     const sessionId = generateSessionId();
     const access = signAccess({ sub: user.id, email: user.email, role: user.role, tenant_id: user.tenant_id ?? undefined });

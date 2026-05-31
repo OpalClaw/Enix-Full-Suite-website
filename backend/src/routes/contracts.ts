@@ -15,6 +15,7 @@ import * as storage from "../services/storage.js";
 import { verifyWebhook } from "../middleware/webhook.js";
 import { webhookLimiter } from "../middleware/rateLimits.js";
 import { contractsSignedTotal } from "../services/metrics.js";
+import { trackEvent } from "../services/posthog.js";
 import { logger } from "../utils/logger.js";
 
 const router = Router();
@@ -228,6 +229,7 @@ router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async
       .where(eq(schema.contracts.id, contract.id))
       .returning();
 
+    trackEvent(req.user!.sub, "contract_sent", { contract_id: contract.id });
     res.json(updated);
   } catch (e) {
     next(e);
@@ -292,6 +294,7 @@ router.post(
           .returning({ id: schema.contracts.id });
         if (isCompleted && result.length > 0) {
           contractsSignedTotal.inc();
+          trackEvent("system", "contract_signed", { contract_id: result[0].id, document_id: String(documentId) });
         }
         logger.info({ documentId: String(documentId), status, event }, "documenso webhook applied");
       }

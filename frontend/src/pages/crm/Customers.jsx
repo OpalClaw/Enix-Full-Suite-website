@@ -62,7 +62,7 @@ export default function Customers() {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {filtered.map(customer => (
           <Card key={customer.id} className="border-0 shadow-sm hover:shadow-md transition-shadow">
-            <CardContent className="p-5">
+            <CardContent className="p-5 ph-no-capture">
               <div className="flex items-start justify-between mb-3">
                 <div>
                   <h3 className="font-semibold text-lg">{customer.first_name} {customer.last_name}</h3>

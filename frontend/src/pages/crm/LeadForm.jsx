@@ -92,7 +92,7 @@ export default function LeadForm() {
         </div>
 
         {/* Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-6">
+        <form onSubmit={handleSubmit} className="p-6 space-y-6 ph-no-capture">
           {/* Contact Information */}
           <Card className="border-0 shadow-sm">
             <CardHeader

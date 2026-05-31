@@ -11,6 +11,8 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { leadsReceivedTotal } from "../services/metrics.js";
+import { trackEvent } from "../services/posthog.js";
 
 const router = Router();
 
@@ -157,6 +159,10 @@ router.post("/lead", async (req: Request, res: Response) => {
   };
   try {
     const { total } = await appendLead(lead);
+    leadsReceivedTotal.inc();
+    trackEvent(`lead:${lead.id}`, "lead_received", {
+      source: data.source || data.utm_source || "website",
+    });
     return res.json({ ok: true, stored: true, lead_id: lead.id, total });
   } catch (e) {
     req.log?.error({ err: e }, "lead store failed");

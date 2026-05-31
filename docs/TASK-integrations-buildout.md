@@ -60,9 +60,9 @@ account is told to redeploy.
 - [✓] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped keys, presigned GET)
 - [✓] Phase 7 — EagleView → materials → ABC Supply ordering bridge (draft/confirm gate)
 - [✓] Phase 8 — Google Calendar two-way appointment sync (service-account + push webhook)
-- [→] Phase 9 — PostHog product-analytics events across funnel routes
-- [ ] Phase 10 — PostHog product analytics (backend + frontend)
-- [ ] Phase 11 — Migration 0005 + health endpoint + docs + CI + final sweep
+- [✓] Phase 9 — Airtable one-way ops mirror (jobs/estimates/material orders, no write-back)
+- [✓] Phase 10 — PostHog product analytics (backend funnel events + frontend + masked replay)
+- [→] Phase 11 — Health endpoint + docs + CI test step + final sweep
 - [ ] Phase 12 (operator add-on) — Messages tab Call/Email/SMS buttons (frontend)
 - [ ] Push + verify CI green + tell sibling Zo account to redeploy
 
@@ -176,6 +176,19 @@ account is told to redeploy.
   constant-time gate (401 on mismatch), sync-state ack, reconcile updated events back to appts.
   google_event_id col (0005). 4 tests (token gate 401, sync ack, reconcile). VERIFIED: tc 0,
   build OK, 60/60.
+- [✓] Phase 9: services/airtable.ts (PAT bearer, createRecord/updateRecord/listRecords/ping +
+  syncJob/syncEstimate/syncMaterialOrder; record id stored on row metadata.airtable_record_id
+  for upsert; NO write-back). services/airtableSync.ts fire-and-forget wrappers wired into
+  jobs.ts + estimates.ts POST/PATCH and materialOrders confirm. estimates.metadata jsonb added
+  (0005). 2 tests (create POSTs, update PATCHes stored id via real fetch path). VERIFIED: 62/62.
+- [✓] Phase 10: backend trackEvent instrumentation — auth (user_logged_in/login_failed/
+  user_registered), jobs (job_created), estimates (estimate_created/estimate_accepted), contracts
+  (contract_sent/contract_signed), leads + public_leads (lead_received{source}), materialOrders
+  (material_order_drafted/material_order_placed). Frontend: posthog-js 1.376.4, lib/posthog.js
+  init from VITE_POSTHOG_KEY/HOST (no-op when unset, respects DNT, autocapture+pageviews+replay,
+  maskAllInputs + ph-no-capture maskTextSelector). ph-no-capture applied to Customers/Leads/
+  LeadForm PII. CI frontend env gets VITE_POSTHOG_KEY/HOST. VERIFIED: backend 62/62, frontend
+  build OK.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -211,3 +224,8 @@ account is told to redeploy.
 - Phase 8: revert googleCalendar.ts + the appointments sync hooks + webhook + mount, and
   `npm uninstall googleapis`. google_event_id is additive/nullable. Calendar events already
   pushed to Google persist independently; clearing the column just unlinks them.
+- Phase 9: revert airtable.ts/airtableSync.ts + the sync hooks in jobs/estimates/materialOrders.
+  estimates.metadata is additive jsonb. No write-back means reverting has zero effect on Enix data.
+- Phase 10: revert the backend trackEvent calls (no-ops when PostHog unset anyway) and the
+  frontend posthog init + `ph-no-capture` tags + `npm uninstall posthog-js` (frontend). No DB
+  or data impact.
