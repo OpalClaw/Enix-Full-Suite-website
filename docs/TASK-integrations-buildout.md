@@ -53,8 +53,8 @@ account is told to redeploy.
 
 - [✓] Phase 0 — Audit + baseline + branch + task log
 - [✓] Phase 1 — Encrypt credentials at rest (AES-256-GCM) + logger redact + backfill
-- [→] Phase 2 — Observability (PostHog error capture + Prometheus/Grafana)
-- [ ] Phase 3 — Webhook infrastructure (raw body, verifyWebhook helper, webhookLimiter)
+- [✓] Phase 2 — Observability (PostHog error capture + Prometheus/Grafana) + metrics gate
+- [→] Phase 3 — Webhook infrastructure (raw body, HMAC verify, idempotency, limiter)
 - [ ] Phase 4 — DocuSign → Documenso full sweep
 - [ ] Phase 5 — SMTP → Mailgun (+ webhook, do-not-contact)
 - [ ] Phase 6 — Cloudflare R2 object storage (tenant-scoped)
@@ -95,6 +95,29 @@ account is told to redeploy.
   backend/src/utils/logger.ts, backend/scripts/encrypt-existing-secrets.ts,
   backend/tests/unit/crypto.test.ts, backend/.env.example, backend/vitest.config.ts,
   docs/THREAT_MODEL.md.
+- [✓] Phase 2: PostHog service (`services/posthog.ts`, lazy singleton, no-op when
+  disabled, never throws/blocks, flush on shutdown; verified v5 API: capture/
+  captureException/identify/shutdown). Wired captureException into errorHandler 500
+  branch with sanitized ctx (request_id/path/tenant_id/role only). prom-client
+  registry (`services/metrics.ts`) + `middleware/metrics.ts` (low-cardinality route
+  label from matched pattern). Gated `GET /metrics` in index.ts (loopback/private IP
+  OR constant-time bearer; 401 else). Added `getPosthogConfig` accessor + `tenant_id`
+  to AccessClaims (threaded into all 3 signAccess sites from users.tenant_id).
+  Guarded app.listen under NODE_ENV=test (createServer, no bind) so supertest can
+  import the app. Grafana dashboard (docs/grafana/enix-dashboard.json, valid JSON) +
+  docs/MONITORING.md. .env.example: METRICS_BEARER_TOKEN, POSTHOG_API_KEY,
+  POSTHOG_HOST. CI Tests env: SETTINGS_ENCRYPTION_KEY + METRICS_BEARER_TOKEN.
+  HARDENING: fixed express-rate-limit ERR_ERL_KEY_GEN_IPV6 (keyByIp now uses
+  ipKeyGenerator → correct IPv6 /64; closes a rate-limit-evasion gap) and added the
+  Phase 3 webhookLimiter (120/min/IP) in the same file. VERIFIED: typecheck 0 err,
+  build OK, 23/23 tests, runtime prod smoke (health 200; /metrics 200 loopback,
+  200 w/token, 401 no/wrong token from public IP). deps: posthog-node@5.35.6,
+  prom-client@15.1.3.
+
+- TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
+  declared backend dependency and the backend CI job does not run lint (only frontend
+  does). Not part of the prompt's per-phase gate (typecheck+build+test). Defer adding
+  the full ESLint flat-config toolchain to avoid scope creep / install churn mid-build.
 
 ## Rollback notes (per phase)
 
@@ -102,3 +125,7 @@ account is told to redeploy.
 - Phase 1: revert the listed files. Encrypted rows remain decryptable as long as
   `SETTINGS_ENCRYPTION_KEY` is unchanged; legacy plaintext rows are unaffected (passthrough).
   No migration involved, so no DB rollback needed.
+- Phase 2: revert the listed files + `npm uninstall posthog-node prom-client`. No DB
+  changes. `/metrics` and PostHog capture simply disappear; no data migration to undo.
+  The AccessClaims `tenant_id` add is backward-compatible (optional claim), so already-
+  issued tokens keep verifying either way.
