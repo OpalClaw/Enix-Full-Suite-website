@@ -57,16 +57,19 @@ router.post(
         throw BadRequest("Unsupported content type. Allowed: pdf, jpeg, png.");
       }
 
-      const body = req.body as Buffer;
-      if (!Buffer.isBuffer(body) || body.length === 0) {
+      const rawBody: unknown = req.body;
+      if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
         throw BadRequest("Empty upload body");
       }
+      const body: Buffer = rawBody;
       if (body.length > MAX_UPLOAD_BYTES) {
         throw BadRequest("File exceeds 20MB cap");
       }
 
-      const resourceType = String(req.query.resourceType ?? "upload").replace(/[^a-z0-9_-]/gi, "");
-      const resourceId = String(req.query.resourceId ?? "misc").replace(/[^a-z0-9_-]/gi, "");
+      const resourceTypeRaw: unknown = req.query.resourceType;
+      const resourceIdRaw: unknown = req.query.resourceId;
+      const resourceType = (typeof resourceTypeRaw === "string" ? resourceTypeRaw : "upload").replace(/[^a-z0-9_-]/gi, "");
+      const resourceId = (typeof resourceIdRaw === "string" ? resourceIdRaw : "misc").replace(/[^a-z0-9_-]/gi, "");
       const ext = EXT_BY_TYPE[contentType] ?? "bin";
       const rawName = req.header("x-filename") ?? `file.${ext}`;
       const filename = rawName.replace(/[^A-Za-z0-9._-]/g, "_");

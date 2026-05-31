@@ -20,6 +20,9 @@ import { logger } from "../utils/logger.js";
 
 const router = Router();
 
+// Rate-limit every contracts endpoint (PDF gen, e-sign sends, DB writes).
+router.use(dataLimiter);
+
 const READ = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager", "production_manager"];
 const WRITE = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager"];
 
@@ -172,7 +175,7 @@ function wrap(text: string, perLine: number): string[] {
   return out;
 }
 
-router.post("/:id/send-for-signature", requireAuth, dataLimiter, requireRole(...WRITE), async (req, res, next) => {
+router.post("/:id/send-for-signature", requireAuth, requireRole(...WRITE), async (req, res, next) => {
   try {
     const data = sendContractSchema.parse(req.body);
     const [contract] = await db.select().from(schema.contracts).where(eq(schema.contracts.id, String(req.params.id))).limit(1);
@@ -236,7 +239,7 @@ router.post("/:id/send-for-signature", requireAuth, dataLimiter, requireRole(...
   }
 });
 
-router.get("/:id/signature-status", requireAuth, dataLimiter, requireRole(...READ), async (req, res, next) => {
+router.get("/:id/signature-status", requireAuth, requireRole(...READ), async (req, res, next) => {
   try {
     const [contract] = await db.select().from(schema.contracts).where(eq(schema.contracts.id, String(req.params.id))).limit(1);
     if (!contract) throw NotFound();

@@ -18,6 +18,9 @@ import { dataLimiter, webhookLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
+// Rate-limit every messaging endpoint (SMS/email/call cost real money + DB writes).
+router.use(dataLimiter);
+
 const READ_ROLES = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager", "production_manager"];
 const WRITE_ROLES = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager", "production_manager"];
 
@@ -73,7 +76,7 @@ router.post("/", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next
 });
 
 // ---- SMS via Twilio ---------------------------------------------------------
-router.post("/send-sms", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/send-sms", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = sendSmsSchema.parse(req.body);
     const sent = await twilioService.sendSms({ to: data.to, body: data.body });
@@ -100,7 +103,7 @@ router.post("/send-sms", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), 
 });
 
 // ---- Email via Mailgun/SMTP -------------------------------------------------
-router.post("/email", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/email", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = sendMessageEmailSchema.parse(req.body);
     const safeText = data.body;
@@ -137,7 +140,7 @@ router.post("/email", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), asy
 });
 
 // ---- Voice via Twilio -------------------------------------------------------
-router.post("/call", requireAuth, dataLimiter, requireRole(...WRITE_ROLES), async (req, res, next) => {
+router.post("/call", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
     const data = initiateCallSchema.parse(req.body);
     const call = await twilioService.initiateCall({ to: data.to, twimlUrl: data.twiml_url });

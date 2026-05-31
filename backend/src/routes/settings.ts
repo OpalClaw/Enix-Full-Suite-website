@@ -22,6 +22,9 @@ import { dataLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
+// Rate-limit every settings endpoint (DB reads/writes + integration pings).
+router.use(dataLimiter);
+
 type PingResult = { ok: boolean; error?: string };
 
 // 5s per-integration timeout so one slow upstream cannot stall the dashboard.
@@ -78,7 +81,6 @@ async function collectHealth(): Promise<Record<string, PingResult>> {
 router.get(
   "/status/integrations",
   requireAuth,
-  dataLimiter,
   requireRole("admin", "manager"),
   async (_req, res, next) => {
     try {
