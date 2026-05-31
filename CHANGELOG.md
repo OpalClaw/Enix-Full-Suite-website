@@ -7,7 +7,69 @@ and the format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- **Secrets at rest**: AES-256-GCM field-level encryption for all integration
+  credentials in `app_settings` (`utils/crypto.ts`), with an idempotent backfill
+  script and prod fail-fast on a missing/invalid `SETTINGS_ENCRYPTION_KEY`.
+- **Observability**: PostHog application-error capture + product-event funnel;
+  Prometheus `/metrics` endpoint (bearer-gated off-loopback) with HTTP, DB, and
+  business-funnel metrics; Grafana dashboard (`docs/grafana/enix-dashboard.json`)
+  and `docs/MONITORING.md`.
+- **Webhook infrastructure**: reusable `verifyWebhook` middleware (raw-body HMAC,
+  timestamp-freshness replay defense, `(provider, event_id)` idempotency via the
+  new `webhook_events` table).
+- **Documenso e-signature** (replaces DocuSign): REST v2 envelope create/
+  distribute/status + verified completion webhook.
+- **Mailgun email** (replaces raw SMTP as primary; SMTP retained as fallback):
+  signed delivery webhook that flags `do_not_contact` on complaint/permanent
+  failure.
+- **Cloudflare R2 storage**: private bucket, tenant-scoped object keys, presigned
+  GET; `/api/files/*key` enforces tenant isolation (cross-tenant → 404).
+- **EagleView → materials → ABC Supply** ordering bridge: deterministic material
+  estimator and a draft/confirm pipeline where only an explicit confirm (manager+)
+  can place a real supplier order.
+- **Google Calendar** two-way appointment sync (service account + domain-wide
+  delegation) with a token-verified push webhook.
+- **Airtable** one-way ops mirror for jobs, estimates, and material orders (Enix
+  remains the source of truth).
+- **Integration health**: `/api/settings/status/integrations` aggregates every
+  integration's `ping()` via `Promise.allSettled` (5s timeout, ~30s cache) and
+  feeds the `integration_health_status` gauge.
+- **Messages dashboard**: Call / Email / SMS quick actions on the conversation
+  thread, plus a new `POST /api/messages/email` endpoint (HTML-escaped body).
+
+### Changed
+
+- `AccessClaims` now carries an optional `tenant_id` (backward compatible).
+- Rate-limiter keying normalizes IPv6 to a /64 subnet (`ipKeyGenerator`),
+  closing a per-address evasion gap.
+- `.env.example` reconciled against every config interface (SMTP var names,
+  `QBO_*` → `QUICKBOOKS_*`, dropped stale Resend/SendGrid/Postmark, added
+  `PGSSLMODE`/`LEADS_FILE`/`ENIX_LEADS_EXPORT_TOKEN`, observability + new
+  integration vars).
+- CI backend job runs the test suite against the Postgres service after
+  build/migrate.
+
+### Fixed
+
+- Frontend SMS quick action posted to `/messages/sms` (404); corrected to
+  `/messages/send-sms`.
+
+### Security
+
+- Integration credentials encrypted at rest; logger redaction extended to all
+  secret-bearing fields.
+- Inbound webhooks verified (signature + freshness + idempotency) before any
+  side effect.
+- Material-order financial safety gate: a draft can never place a supplier order.
+
+### Database
+
+- Migration `0005_integrations.sql` (idempotent): DocuSign→Documenso column
+  rename, material ordering columns, `appointments.google_event_id`,
+  `jobs.eagleview_report_id`, `document_key`/`metadata` on contracts/estimates,
+  `do_not_contact` on customers/leads, and the `webhook_events` table.
 
 ## [0.1.0] — 2026-05-25
 

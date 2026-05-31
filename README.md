@@ -114,6 +114,37 @@ Private disclosure: **OpalClaw@opalsagelabs.click** — see [`SECURITY.md`](./SE
 
 ---
 
+## Integrations
+
+All third-party integrations are configured through `app_settings` rows (one
+per integration, `enabled: false` by default) **or** environment variables, and
+every credential is **encrypted at rest** with AES-256-GCM
+(`SETTINGS_ENCRYPTION_KEY`). None are required to boot the API — each degrades
+gracefully when unconfigured, and health is surfaced at
+`GET /api/settings/status/integrations` (admin/manager) and via the
+`integration_health_status` Prometheus gauge.
+
+| Integration | Purpose | Config key |
+| --- | --- | --- |
+| **Documenso** | E-signature (self-hostable; replaces DocuSign) | `integration.documenso` |
+| **Mailgun** | Transactional email (SMTP fallback) | `integration.mailgun` |
+| **Cloudflare R2** | Private document storage, tenant-scoped keys | `integration.storage` |
+| **Google Calendar** | Two-way appointment sync (service account + DWD) | `integration.google_calendar` |
+| **Airtable** | One-way ops mirror (Enix is source of truth) | `integration.airtable` |
+| **PostHog** | Error capture + product analytics + replay | `integration.posthog` |
+| **EagleView** | Roof measurements feeding the material estimator | `integration.eagleview` |
+| **ABC Supply** | Material catalog + supplier ordering | `integration.abc_supply` |
+| **QuickBooks Online** | Invoice sync | `integration.quickbooks` |
+| **Twilio** | SMS + voice from the Messages dashboard | `integration.twilio` |
+
+Inbound webhooks (Documenso, Mailgun, Google Calendar, Twilio) are verified for
+signature/secret, timestamp freshness, and `(provider, event_id)` idempotency
+before any side effect. See [`docs/API.md`](./docs/API.md) for endpoint
+contracts and [`docs/MONITORING.md`](./docs/MONITORING.md) for metrics and the
+Grafana dashboard.
+
+---
+
 ## Repository layout
 
 ```
@@ -137,16 +168,32 @@ Private disclosure: **OpalClaw@opalsagelabs.click** — see [`SECURITY.md`](./SE
 
 ## Roadmap
 
-The 0.1.0 milestone shipped the foundation. The 0.2.x line is focused on hardening the multi-tenant path and observability:
+The 0.1.0 milestone shipped the foundation. The **0.2.0 integrations build-out** (this release) added the production integration layer; the 0.2.x/0.3.x line continues hardening the multi-tenant path and observability.
 
-- [ ] **0.2.0** — Promote `tenant_id` to `NOT NULL` across all scoped tables; enable Postgres RLS; tenant-scoped JWT claim middleware
-- [ ] **0.2.1** — Per-tenant rate limits + per-tenant audit log retention policy
-- [ ] **0.3.0** — OpenTelemetry tracing + Prometheus metrics endpoint; Grafana dashboard pack
+**Shipped in 0.2.0 — integrations build-out:**
+
+- [x] Field-level secret encryption at rest (AES-256-GCM) for all integration credentials
+- [x] Observability: PostHog error capture + Prometheus `/metrics` (token-gated) + Grafana dashboard
+- [x] Tenant-scoped JWT claim (`tenant_id`) threaded through login + error context
+- [x] Reusable verified, idempotent inbound-webhook middleware (signature + freshness + dedupe)
+- [x] DocuSign → **Documenso** (self-hostable e-signature) migration
+- [x] SMTP → **Mailgun** REST transport + signed delivery webhook + do-not-contact suppression
+- [x] **Cloudflare R2** private object storage with tenant-scoped keys + presigned reads
+- [x] **EagleView → material estimator → ABC Supply** ordering bridge (draft/confirm financial gate)
+- [x] Two-way **Google Calendar** appointment sync (service account + push webhook)
+- [x] One-way **Airtable** ops mirror (jobs, estimates, material orders)
+- [x] Integration-health endpoint aggregating all 10 services (admin/manager)
+- [x] Messages dashboard Call / Email / SMS quick actions
+
+**Next:**
+
+- [ ] **0.2.1** — Promote `tenant_id` to `NOT NULL` across all scoped tables; enable Postgres RLS end-to-end; per-tenant rate limits
+- [ ] **0.3.0** — OpenTelemetry tracing; OpenAPI 3.1 spec generation (`docs/openapi.yaml`); Grafana dashboard pack
 - [ ] **0.3.1** — Stripe Connect for tenant-owned merchant accounts
 - [ ] **0.4.0** — SOC 2 Type I evidence pack (control mapping in `docs/COMPLIANCE.md`)
 - [ ] **1.0.0** — General availability; signed releases via cosign; SBOM published on every tag
 
-See [issues](https://github.com/OpalClaw/Enix-Full-Suite-website/issues) for live status.
+See [`docs/ROADMAP.md`](./docs/ROADMAP.md) and [issues](https://github.com/OpalClaw/Enix-Full-Suite-website/issues) for live status.
 
 ---
 

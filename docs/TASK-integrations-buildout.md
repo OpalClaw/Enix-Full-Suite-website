@@ -5,7 +5,7 @@
 atomically with the code that depends on it, so the phases land as one coherent PR rather
 than per-phase branches that would each leave `main` in a half-migrated state).
 **Started:** 2026-05-31
-**Status:** IN PROGRESS
+**Status:** CODE COMPLETE — pending push + CI + sibling redeploy
 
 ---
 
@@ -62,9 +62,9 @@ account is told to redeploy.
 - [✓] Phase 8 — Google Calendar two-way appointment sync (service-account + push webhook)
 - [✓] Phase 9 — Airtable one-way ops mirror (jobs/estimates/material orders, no write-back)
 - [✓] Phase 10 — PostHog product analytics (backend funnel events + frontend + masked replay)
-- [→] Phase 11 — Health endpoint + docs + CI test step + final sweep
-- [ ] Phase 12 (operator add-on) — Messages tab Call/Email/SMS buttons (frontend)
-- [ ] Push + verify CI green + tell sibling Zo account to redeploy
+- [✓] Phase 11 — Health endpoint + docs + CI test step + final sweep
+- [✓] Phase 12 (operator add-on) — Messages tab Call/Email/SMS buttons (frontend + backend email endpoint)
+- [→] Push + verify CI green + tell sibling Zo account to redeploy
 
 ---
 
@@ -189,6 +189,23 @@ account is told to redeploy.
   maskAllInputs + ph-no-capture maskTextSelector). ph-no-capture applied to Customers/Leads/
   LeadForm PII. CI frontend env gets VITE_POSTHOG_KEY/HOST. VERIFIED: backend 62/62, frontend
   build OK.
+- [✓] Phase 11: settings.ts integration-health rewrite (allSettled over 10 services, 5s
+  timeout, ~30s cache, feeds integration_health_status gauge, admin/manager). .env.example
+  fully reconciled vs every Config interface (SMTP_PASS→SMTP_PASSWORD +SMTP_SECURE/FROM_*,
+  QBO_*→QUICKBOOKS_*, dropped Resend/SendGrid/Postmark, +PGSSLMODE/LEADS_FILE/
+  ENIX_LEADS_EXPORT_TOKEN). Docs: README Integrations section, docs/API.md (messages/email,
+  material-order, files, health, /metrics, webhooks), CHANGELOG Unreleased (Keep a Changelog),
+  MONITORING.md + THREAT_MODEL kept coherent. CI backend job already runs npm test after
+  migrate with DATABASE_URL→pg service (+ SETTINGS_ENCRYPTION_KEY/METRICS_BEARER_TOKEN added).
+  Final sweep: docusign only in 0002/0005 migration SQL; nodemailer only in email.ts SMTP
+  fallback. 3 health tests. VERIFIED: 65/65.
+- [✓] Phase 12 (operator add-on): Messages dashboard Call/Email/SMS quick-action toolbar on
+  the selected conversation, bound to the job's customer phone/email. New backend
+  POST /api/messages/email (Mailgun/SMTP, HTML-escaped body, logs outbound email message) +
+  sendMessageEmailSchema. FIXED pre-existing bug: frontend client posted SMS to /messages/sms
+  (404) → corrected to /messages/send-sms; added sendEmail→/messages/email mapping. PII masked
+  (ph-no-capture) on thread header + email dialog. 3 email-endpoint tests (auth gate, recipient
+  validation, send+log + body escaping). VERIFIED: backend 68/68, frontend build OK.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -229,3 +246,50 @@ account is told to redeploy.
 - Phase 10: revert the backend trackEvent calls (no-ops when PostHog unset anyway) and the
   frontend posthog init + `ph-no-capture` tags + `npm uninstall posthog-js` (frontend). No DB
   or data impact.
+- Phase 11: revert the settings.ts health rewrite (the old 6-service version is in history) and
+  the .env.example/doc edits. Docs-only + read-only endpoint; no DB or data impact.
+- Phase 12: revert the Messages.jsx toolbar/dialog, the client.js mapping (note: the
+  /messages/sms→/messages/send-sms fix should be KEPT — reverting it re-breaks SMS), the
+  /api/messages/email route, and sendMessageEmailSchema. No DB or data impact.
+
+---
+
+## File inventory
+
+**New — backend services:** `services/crypto.ts`*, `services/posthog.ts`,
+`services/metrics.ts`, `services/documenso.ts`, `services/storage.ts`,
+`services/materialEstimator.ts`, `services/googleCalendar.ts`,
+`services/airtable.ts`, `services/airtableSync.ts`
+(*crypto lives at `utils/crypto.ts`).
+
+**New — backend middleware/config/routes:** `middleware/metrics.ts`,
+`middleware/webhook.ts`, `config/roofingConstants.ts`, `routes/materialOrders.ts`,
+`routes/files.ts`, `routes/integrations/mailgun.ts`,
+`routes/integrations/googleCalendar.ts`.
+
+**New — backend migration/scripts:** `db/migrations/0005_integrations.sql`,
+`scripts/encrypt-existing-secrets.ts`.
+
+**New — backend tests:** `crypto`, `metrics`, `webhook`, `documenso-webhook`,
+`mailgun`, `files`, `materialEstimator`, `materialOrders`, `googleCalendar`,
+`airtable`, `integrationHealth`, `messagesEmail` (under `tests/unit/`).
+
+**New — frontend:** `src/lib/posthog.js`.
+
+**New — docs:** `docs/MONITORING.md`, `docs/grafana/enix-dashboard.json`,
+`docs/TASK-integrations-buildout.md`.
+
+**Modified — backend:** `index.ts`, `services/settings.ts`, `services/email.ts`,
+`utils/logger.ts`, `auth/tokens.ts`, `routes/auth.ts`, `routes/contracts.ts`,
+`routes/settings.ts`, `routes/appointments.ts`, `routes/jobs.ts`,
+`routes/estimates.ts`, `routes/leads.ts`, `routes/public_leads.ts`,
+`routes/messages.ts`, `middleware/errorHandler.ts`, `middleware/rateLimits.ts`,
+`validators/schemas.ts`, `db/schema.ts`, `vitest.config.ts`, `.env.example`,
+`package.json`.
+
+**Modified — frontend:** `src/main.jsx`, `src/api/client.js`,
+`src/pages/crm/Messages.jsx`, `src/pages/crm/Customers.jsx`,
+`src/pages/crm/Leads.jsx`, `src/pages/crm/LeadForm.jsx`, `package.json`.
+
+**Modified — root/docs:** `.github/workflows/ci.yml`, `README.md`, `CHANGELOG.md`,
+`docs/API.md`, `docs/THREAT_MODEL.md`.
