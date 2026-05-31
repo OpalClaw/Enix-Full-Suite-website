@@ -74,7 +74,8 @@ surfaces.
 | --- | --- |
 | Cross-tenant data leak | Tenant-id scoping at app layer + PostgreSQL RLS policies (enabled in migration 0002). Negative tests in `tests/integration/tenant-isolation.test.ts`. |
 | Cross-tenant existence probing | Cross-tenant access returns **404 (not 403)** — does not confirm resource exists. |
-| Secret exposure in logs | Pino redact list covers `password`, `password_hash`, `authorization`, `cookie`, `set-cookie`, `token`, `refresh_token` at any depth. |
+| Secret exposure in logs | Pino redact list covers `password`, `password_hash`, `authorization`, `cookie`, `set-cookie`, `token`, `refresh_token`, `api_key`, `client_secret`, `private_key`, `webhook_secret`, `secret`, `access_token`, `auth_token`, `account_sid`, `access_key_id`, `secret_access_key` at any depth. |
+| Secret exposure at rest (DB dump) | Integration credentials in `app_settings` are encrypted with AES-256-GCM (`utils/crypto.ts`); the key lives only in env/secret manager (`SETTINGS_ENCRYPTION_KEY`), never in the DB. Versioned envelope (`v1:`) allows key rotation. A DB dump yields ciphertext, not usable credentials. |
 | Stack trace exposure | Error handler returns generic `internal_error` with correlation ID; stack only in server logs. |
 | CSV injection in admin exports | Leading `=`, `+`, `-`, `@`, TAB, CR are prefixed with `'`. RFC 4180 quoting otherwise. |
 | Path traversal on documents | Document lookups are by UUID, never by path. Server-side document path is constructed `documents/<tenant_id>/<doc_id>.pdf` — no user input in filesystem path. |

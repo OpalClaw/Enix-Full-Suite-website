@@ -9,6 +9,7 @@
 
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
+import { encryptField, decryptField, isEncrypted } from "../utils/crypto.js";
 
 export type SettingValue = Record<string, unknown>;
 
@@ -22,7 +23,38 @@ const SECRET_FIELDS = new Set([
   "webhook_secret",
   "api_key",
   "secret",
+  "access_key_id",
+  "secret_access_key",
 ]);
+
+/**
+ * Recursively transform secret-named string fields with `fn`. Used to encrypt
+ * before write and decrypt after read. Non-secret fields and non-strings pass
+ * through untouched. Nested objects are recursed; arrays are left as-is (no
+ * secret fields are stored inside arrays in any integration config).
+ */
+function transformSecrets(value: SettingValue, fn: (v: string) => string): SettingValue {
+  const out: SettingValue = {};
+  for (const [k, v] of Object.entries(value ?? {})) {
+    if (SECRET_FIELDS.has(k) && typeof v === "string" && v.length > 0) {
+      out[k] = fn(v);
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = transformSecrets(v as SettingValue, fn);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function encryptSecrets(value: SettingValue): SettingValue {
+  // Idempotent: never double-encrypt an already-encrypted value.
+  return transformSecrets(value, (v) => (isEncrypted(v) ? v : encryptField(v)));
+}
+
+function decryptSecrets(value: SettingValue): SettingValue {
+  return transformSecrets(value, (v) => decryptField(v));
+}
 
 export async function getSetting(key: string): Promise<SettingValue | null> {
   const [row] = await db
@@ -30,7 +62,9 @@ export async function getSetting(key: string): Promise<SettingValue | null> {
     .from(schema.app_settings)
     .where(eq(schema.app_settings.key, key))
     .limit(1);
-  return (row?.value as SettingValue) ?? null;
+  if (!row) return null;
+  // Service-facing reads always get plaintext secrets.
+  return decryptSecrets(row.value as SettingValue);
 }
 
 export async function getSettingOrEnv<T>(
@@ -45,13 +79,18 @@ export async function listSettings(includeSecrets: boolean): Promise<
   Array<{ key: string; value: SettingValue; is_secret: boolean; description: string | null; updated_at: Date }>
 > {
   const rows = await db.select().from(schema.app_settings);
-  return rows.map((row) => ({
-    key: row.key,
-    value: includeSecrets ? (row.value as SettingValue) : maskValue(row.value as SettingValue),
-    is_secret: row.is_secret,
-    description: row.description,
-    updated_at: row.updated_at,
-  }));
+  return rows.map((row) => {
+    // Decrypt first so the admin path sees real values and the masked path
+    // masks the true plaintext (not the ciphertext envelope).
+    const decrypted = decryptSecrets(row.value as SettingValue);
+    return {
+      key: row.key,
+      value: includeSecrets ? decrypted : maskValue(decrypted),
+      is_secret: row.is_secret,
+      description: row.description,
+      updated_at: row.updated_at,
+    };
+  });
 }
 
 export async function upsertSetting(
@@ -59,24 +98,28 @@ export async function upsertSetting(
   value: SettingValue,
   updatedBy: string | null,
 ): Promise<{ key: string; value: SettingValue; updated_at: Date }> {
+  // Read existing as plaintext so the merge operates on real values, then
+  // encrypt the merged result before persisting.
   const existing = await getSetting(key);
   // Merge so secret fields are preserved when omitted from the patch
   const merged = existing ? { ...existing, ...value } : value;
+  const encrypted = encryptSecrets(merged);
 
   const [row] = await db
     .insert(schema.app_settings)
     .values({
       key,
-      value: merged,
+      value: encrypted,
       updated_by: updatedBy,
       updated_at: new Date(),
     })
     .onConflictDoUpdate({
       target: schema.app_settings.key,
-      set: { value: merged, updated_by: updatedBy, updated_at: new Date() },
+      set: { value: encrypted, updated_by: updatedBy, updated_at: new Date() },
     })
     .returning();
-  return { key: row.key, value: row.value as SettingValue, updated_at: row.updated_at };
+  // Return plaintext to the caller (route masks for non-admins separately).
+  return { key: row.key, value: decryptSecrets(row.value as SettingValue), updated_at: row.updated_at };
 }
 
 export function maskValue(value: SettingValue): SettingValue {

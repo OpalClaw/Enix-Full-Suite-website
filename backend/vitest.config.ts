@@ -5,12 +5,9 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     environment: "node",
     testTimeout: 10_000,
-    pool: "forks",
-    poolOptions: {
-      forks: {
-        singleFork: true,
-      },
-    },
+    // Vitest 4: run all test files in a single worker, no parallelism.
+    // (Replaces the removed `pool: "forks" + poolOptions.forks.singleFork`.)
+    fileParallelism: false,
     // Tests that touch the DB should be tagged with `@integration` and
     // only run when DATABASE_URL is set.
     exclude: ["node_modules", "dist"],
