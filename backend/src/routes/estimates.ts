@@ -4,6 +4,9 @@ import { db, schema } from "../db/index.js";
 import { createEstimateSchema, paginationSchema } from "../validators/schemas.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { NotFound } from "../utils/errors.js";
+import { estimatesAcceptedTotal } from "../services/metrics.js";
+import { syncEstimateFireAndForget } from "../services/airtableSync.js";
+import { trackEvent } from "../services/posthog.js";
 
 const router = Router();
 
@@ -54,6 +57,8 @@ router.post("/", requireAuth, requireRole("admin", "manager", "estimator"), asyn
       total: totals.total,
       created_by: req.user!.sub,
     }).returning();
+    trackEvent(req.user!.sub, "estimate_created", { estimate_id: estimate.id });
+    syncEstimateFireAndForget(estimate);
     res.status(201).json(estimate);
   } catch (e) { next(e); }
 });
@@ -69,6 +74,7 @@ router.patch("/:id", requireAuth, requireRole("admin", "manager", "estimator"), 
     if (data.valid_until) patch.valid_until = new Date(data.valid_until);
     const [estimate] = await db.update(schema.estimates).set(patch as any).where(eq(schema.estimates.id, String(req.params.id))).returning();
     if (!estimate) throw NotFound();
+    syncEstimateFireAndForget(estimate);
     res.json(estimate);
   } catch (e) { next(e); }
 });
@@ -112,6 +118,9 @@ router.post(
         actor_email: customer_email ?? null,
         details: { method: "portal-signature", signature_hash: signature ? "captured" : "missing" },
       } as any);
+      estimatesAcceptedTotal.inc();
+      trackEvent(id, "estimate_accepted", { estimate_id: id });
+      syncEstimateFireAndForget(arr[0]);
       res.json({ ok: true, estimate: arr[0] });
     } catch (e) { next(e); }
   },

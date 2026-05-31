@@ -38,6 +38,9 @@ END $$;
 ALTER TABLE contracts ADD COLUMN IF NOT EXISTS document_key varchar(500);
 ALTER TABLE estimates ADD COLUMN IF NOT EXISTS document_key varchar(500);
 
+-- ---- Airtable one-way mirror: record id storage on estimates ---------------
+ALTER TABLE estimates ADD COLUMN IF NOT EXISTS metadata jsonb NOT NULL DEFAULT '{}'::jsonb;
+
 -- ---- materials: ordering bridge -----------------------------------------
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS abc_supply_order_id varchar(100);
 ALTER TABLE materials ADD COLUMN IF NOT EXISTS order_status varchar(30) NOT NULL DEFAULT 'draft';

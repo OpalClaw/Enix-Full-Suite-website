@@ -207,6 +207,7 @@ export const estimates = pgTable("estimates", {
   measurements: jsonb("measurements").$type<Record<string, unknown>>().default({}),
   line_items: jsonb("line_items").$type<unknown[]>().default(sql`'[]'::jsonb`),
   document_key: varchar("document_key", { length: 500 }),
+  metadata: jsonb("metadata").$type<Record<string, unknown>>().default({}),
   created_by: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   created_at: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updated_at: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

@@ -4,6 +4,9 @@ import { db, schema } from "../db/index.js";
 import { createJobSchema, updateJobSchema, paginationSchema } from "../validators/schemas.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { NotFound, Forbidden, Conflict, BadRequest } from "../utils/errors.js";
+import { jobsCreatedTotal } from "../services/metrics.js";
+import { syncJobFireAndForget } from "../services/airtableSync.js";
+import { trackEvent } from "../services/posthog.js";
 
 const router = Router();
 
@@ -87,6 +90,9 @@ router.post("/", requireAuth, requireRole("admin", "manager", "estimator"), asyn
       action: "create",
       metadata: { job_number },
     });
+    jobsCreatedTotal.inc();
+    trackEvent(req.user!.sub, "job_created", { job_id: job.id });
+    syncJobFireAndForget(job);
     res.status(201).json(job);
   } catch (e) { next(e); }
 });
@@ -107,6 +113,7 @@ router.patch("/:id", requireAuth, requireRole("admin", "manager", "estimator"), 
       action: "update",
       metadata: data,
     });
+    syncJobFireAndForget(job);
     res.json(job);
   } catch (e) { next(e); }
 });

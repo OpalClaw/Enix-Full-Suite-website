@@ -29,8 +29,10 @@ import {
   type MaterialLine,
 } from "../services/materialEstimator.js";
 import * as abcSupply from "../services/abcSupply.js";
+import * as airtable from "../services/airtable.js";
 import { sendEmail } from "../services/email.js";
 import { materialOrdersPlacedTotal } from "../services/metrics.js";
+import { trackEvent } from "../services/posthog.js";
 import { ROOFING_DEFAULTS } from "../config/roofingConstants.js";
 
 const router = Router();
@@ -202,6 +204,8 @@ router.post(
         await db.insert(schema.materials).values(rows);
       }
 
+      trackEvent(req.user!.sub, "material_order_drafted", { job_id: jobId, line_count: rows.length });
+
       res.status(201).json({
         job_id: jobId,
         estimate_id: resolved.estimateId,
@@ -281,6 +285,18 @@ router.post(
         );
 
       materialOrdersPlacedTotal.inc();
+
+      trackEvent(req.user!.sub, "material_order_placed", { job_id: jobId, order_id: order.order_id });
+
+      airtable
+        .syncMaterialOrder({
+          id: jobId,
+          job_id: jobId,
+          abc_supply_order_id: order.order_id,
+          order_status: "ordered",
+          metadata: {},
+        })
+        .catch((e) => logger.warn({ err: (e as Error).message, jobId }, "airtable material-order sync failed"));
 
       // Notify the office (best-effort; never blocks the order response).
       sendEmail({

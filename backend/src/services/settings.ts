@@ -315,3 +315,23 @@ export async function getGoogleCalendarConfig(): Promise<GoogleCalendarConfig> {
     enabled: !!process.env.GOOGLE_CALENDAR_SA_EMAIL,
   });
 }
+
+export interface AirtableConfig {
+  api_key: string;
+  base_id: string;
+  jobs_table_id: string;
+  estimates_table_id: string;
+  materials_table_id: string;
+  enabled?: boolean;
+}
+
+export async function getAirtableConfig(): Promise<AirtableConfig> {
+  return getSettingOrEnv<AirtableConfig>("integration.airtable", {
+    api_key: process.env.AIRTABLE_API_KEY ?? "",
+    base_id: process.env.AIRTABLE_BASE_ID ?? "",
+    jobs_table_id: process.env.AIRTABLE_JOBS_TABLE_ID ?? "",
+    estimates_table_id: process.env.AIRTABLE_ESTIMATES_TABLE_ID ?? "",
+    materials_table_id: process.env.AIRTABLE_MATERIALS_TABLE_ID ?? "",
+    enabled: !!process.env.AIRTABLE_API_KEY,
+  });
+}
