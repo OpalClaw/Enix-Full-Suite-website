@@ -1,4 +1,4 @@
-import rateLimit, { type Options } from "express-rate-limit";
+import rateLimit, { ipKeyGenerator, type Options } from "express-rate-limit";
 import type { Request } from "express";
 
 const minutes = (n: number) => n * 60 * 1000;
@@ -7,9 +7,13 @@ function isProd() {
   return process.env.NODE_ENV === "production";
 }
 
-/** Common keyGenerator that prefers x-request-id+ip combo, falls back to ip. */
+/**
+ * Common keyGenerator: normalize the client IP (IPv6 collapses to a /64 subnet
+ * via ipKeyGenerator, preventing per-address evasion) plus a truncated
+ * user-agent for a little extra entropy on shared NATs.
+ */
 function keyByIp(req: Request) {
-  return (req.ip ?? "unknown") + ":" + (req.headers["user-agent"] ?? "").slice(0, 64);
+  return ipKeyGenerator(req.ip ?? "unknown") + ":" + (req.headers["user-agent"] ?? "").slice(0, 64);
 }
 
 const baseOpts: Partial<Options> = {
@@ -60,5 +64,18 @@ export const docGenLimiter = rateLimit({
   windowMs: minutes(1),
   max: isProd() ? 20 : 200,
   message: { error: "rate_limited", scope: "doc_gen" },
+  keyGenerator: keyByIp,
+});
+
+/**
+ * Inbound webhook limiter — applied to provider webhook endpoints
+ * (Documenso, Mailgun, Google Calendar, Twilio status). 120 req/min/IP:
+ * generous enough for legitimate bursts, tight enough to blunt a flood.
+ */
+export const webhookLimiter = rateLimit({
+  ...baseOpts,
+  windowMs: minutes(1),
+  max: 120,
+  message: { error: "rate_limited", scope: "webhook" },
   keyGenerator: keyByIp,
 });
