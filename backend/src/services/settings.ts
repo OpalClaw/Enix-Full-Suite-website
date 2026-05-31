@@ -9,6 +9,7 @@
 
 import { eq } from "drizzle-orm";
 import { db, schema } from "../db/index.js";
+import { encryptField, decryptField, isEncrypted } from "../utils/crypto.js";
 
 export type SettingValue = Record<string, unknown>;
 
@@ -22,7 +23,38 @@ const SECRET_FIELDS = new Set([
   "webhook_secret",
   "api_key",
   "secret",
+  "access_key_id",
+  "secret_access_key",
 ]);
+
+/**
+ * Recursively transform secret-named string fields with `fn`. Used to encrypt
+ * before write and decrypt after read. Non-secret fields and non-strings pass
+ * through untouched. Nested objects are recursed; arrays are left as-is (no
+ * secret fields are stored inside arrays in any integration config).
+ */
+function transformSecrets(value: SettingValue, fn: (v: string) => string): SettingValue {
+  const out: SettingValue = {};
+  for (const [k, v] of Object.entries(value ?? {})) {
+    if (SECRET_FIELDS.has(k) && typeof v === "string" && v.length > 0) {
+      out[k] = fn(v);
+    } else if (v && typeof v === "object" && !Array.isArray(v)) {
+      out[k] = transformSecrets(v as SettingValue, fn);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function encryptSecrets(value: SettingValue): SettingValue {
+  // Idempotent: never double-encrypt an already-encrypted value.
+  return transformSecrets(value, (v) => (isEncrypted(v) ? v : encryptField(v)));
+}
+
+function decryptSecrets(value: SettingValue): SettingValue {
+  return transformSecrets(value, (v) => decryptField(v));
+}
 
 export async function getSetting(key: string): Promise<SettingValue | null> {
   const [row] = await db
@@ -30,7 +62,9 @@ export async function getSetting(key: string): Promise<SettingValue | null> {
     .from(schema.app_settings)
     .where(eq(schema.app_settings.key, key))
     .limit(1);
-  return (row?.value as SettingValue) ?? null;
+  if (!row) return null;
+  // Service-facing reads always get plaintext secrets.
+  return decryptSecrets(row.value as SettingValue);
 }
 
 export async function getSettingOrEnv<T>(
@@ -45,13 +79,18 @@ export async function listSettings(includeSecrets: boolean): Promise<
   Array<{ key: string; value: SettingValue; is_secret: boolean; description: string | null; updated_at: Date }>
 > {
   const rows = await db.select().from(schema.app_settings);
-  return rows.map((row) => ({
-    key: row.key,
-    value: includeSecrets ? (row.value as SettingValue) : maskValue(row.value as SettingValue),
-    is_secret: row.is_secret,
-    description: row.description,
-    updated_at: row.updated_at,
-  }));
+  return rows.map((row) => {
+    // Decrypt first so the admin path sees real values and the masked path
+    // masks the true plaintext (not the ciphertext envelope).
+    const decrypted = decryptSecrets(row.value as SettingValue);
+    return {
+      key: row.key,
+      value: includeSecrets ? decrypted : maskValue(decrypted),
+      is_secret: row.is_secret,
+      description: row.description,
+      updated_at: row.updated_at,
+    };
+  });
 }
 
 export async function upsertSetting(
@@ -59,24 +98,28 @@ export async function upsertSetting(
   value: SettingValue,
   updatedBy: string | null,
 ): Promise<{ key: string; value: SettingValue; updated_at: Date }> {
+  // Read existing as plaintext so the merge operates on real values, then
+  // encrypt the merged result before persisting.
   const existing = await getSetting(key);
   // Merge so secret fields are preserved when omitted from the patch
   const merged = existing ? { ...existing, ...value } : value;
+  const encrypted = encryptSecrets(merged);
 
   const [row] = await db
     .insert(schema.app_settings)
     .values({
       key,
-      value: merged,
+      value: encrypted,
       updated_by: updatedBy,
       updated_at: new Date(),
     })
     .onConflictDoUpdate({
       target: schema.app_settings.key,
-      set: { value: merged, updated_by: updatedBy, updated_at: new Date() },
+      set: { value: encrypted, updated_by: updatedBy, updated_at: new Date() },
     })
     .returning();
-  return { key: row.key, value: row.value as SettingValue, updated_at: row.updated_at };
+  // Return plaintext to the caller (route masks for non-admins separately).
+  return { key: row.key, value: decryptSecrets(row.value as SettingValue), updated_at: row.updated_at };
 }
 
 export function maskValue(value: SettingValue): SettingValue {
@@ -114,25 +157,19 @@ export async function getTwilioConfig(): Promise<TwilioConfig> {
   });
 }
 
-export interface DocusignConfig {
-  integration_key: string;
-  user_id: string;
-  account_id: string;
-  base_path: string;
-  private_key: string;
+export interface DocumensoConfig {
+  api_key: string;
+  api_base: string;
   webhook_secret?: string;
   enabled?: boolean;
 }
 
-export async function getDocusignConfig(): Promise<DocusignConfig> {
-  return getSettingOrEnv<DocusignConfig>("integration.docusign", {
-    integration_key: process.env.DOCUSIGN_INTEGRATION_KEY ?? "",
-    user_id: process.env.DOCUSIGN_USER_ID ?? "",
-    account_id: process.env.DOCUSIGN_ACCOUNT_ID ?? "",
-    base_path: process.env.DOCUSIGN_BASE_PATH ?? "https://demo.docusign.net/restapi",
-    private_key: process.env.DOCUSIGN_PRIVATE_KEY ?? "",
-    webhook_secret: process.env.DOCUSIGN_WEBHOOK_SECRET,
-    enabled: !!process.env.DOCUSIGN_INTEGRATION_KEY,
+export async function getDocumensoConfig(): Promise<DocumensoConfig> {
+  return getSettingOrEnv<DocumensoConfig>("integration.documenso", {
+    api_key: process.env.DOCUMENSO_API_KEY ?? "",
+    api_base: process.env.DOCUMENSO_API_BASE ?? "https://app.documenso.com/api/v2",
+    webhook_secret: process.env.DOCUMENSO_WEBHOOK_SECRET,
+    enabled: false,
   });
 }
 
@@ -157,6 +194,28 @@ export async function getSmtpConfig(): Promise<SmtpConfig> {
     from_address: process.env.SMTP_FROM_ADDRESS ?? "",
     from_name: process.env.SMTP_FROM_NAME ?? "Enix Exteriors",
     enabled: !!process.env.SMTP_HOST,
+  });
+}
+
+export interface MailgunConfig {
+  api_key: string;
+  domain: string;
+  base_url: string;
+  from_address: string;
+  from_name: string;
+  webhook_secret?: string;
+  enabled?: boolean;
+}
+
+export async function getMailgunConfig(): Promise<MailgunConfig> {
+  return getSettingOrEnv<MailgunConfig>("integration.mailgun", {
+    api_key: process.env.MAILGUN_API_KEY ?? "",
+    domain: process.env.MAILGUN_DOMAIN ?? "",
+    base_url: process.env.MAILGUN_BASE_URL ?? "https://api.mailgun.net",
+    from_address: process.env.MAILGUN_FROM_ADDRESS ?? "",
+    from_name: process.env.MAILGUN_FROM_NAME ?? "Enix Exteriors",
+    webhook_secret: process.env.MAILGUN_WEBHOOK_SECRET,
+    enabled: !!process.env.MAILGUN_API_KEY,
   });
 }
 
@@ -206,5 +265,73 @@ export async function getAbcSupplyConfig(): Promise<AbcSupplyConfig> {
     account_number: process.env.ABC_SUPPLY_ACCOUNT_NUMBER ?? "",
     api_base: process.env.ABC_SUPPLY_API_BASE ?? "https://api.abcsupply.com/v1/",
     enabled: !!process.env.ABC_SUPPLY_API_KEY,
+  });
+}
+
+export interface PosthogConfig {
+  api_key: string;
+  host: string;
+  enabled?: boolean;
+}
+export async function getPosthogConfig(): Promise<PosthogConfig> {
+  return getSettingOrEnv<PosthogConfig>("integration.posthog", {
+    api_key: process.env.POSTHOG_API_KEY ?? "",
+    host: process.env.POSTHOG_HOST ?? "https://us.i.posthog.com",
+    enabled: !!process.env.POSTHOG_API_KEY,
+  });
+}
+
+export interface StorageConfig {
+  account_id: string;
+  access_key_id: string;
+  secret_access_key: string;
+  bucket_name: string;
+  enabled?: boolean;
+}
+export async function getStorageConfig(): Promise<StorageConfig> {
+  return getSettingOrEnv<StorageConfig>("integration.storage", {
+    account_id: process.env.R2_ACCOUNT_ID ?? "",
+    access_key_id: process.env.R2_ACCESS_KEY_ID ?? "",
+    secret_access_key: process.env.R2_SECRET_ACCESS_KEY ?? "",
+    bucket_name: process.env.R2_BUCKET_NAME ?? "",
+    enabled: !!process.env.R2_ACCOUNT_ID,
+  });
+}
+
+export interface GoogleCalendarConfig {
+  service_account_email: string;
+  private_key: string;
+  calendar_id: string;
+  webhook_token?: string;
+  enabled?: boolean;
+}
+
+export async function getGoogleCalendarConfig(): Promise<GoogleCalendarConfig> {
+  return getSettingOrEnv<GoogleCalendarConfig>("integration.google_calendar", {
+    service_account_email: process.env.GOOGLE_CALENDAR_SA_EMAIL ?? "",
+    private_key: process.env.GOOGLE_CALENDAR_PRIVATE_KEY ?? "",
+    calendar_id: process.env.GOOGLE_CALENDAR_ID ?? "primary",
+    webhook_token: process.env.GOOGLE_CALENDAR_WEBHOOK_TOKEN,
+    enabled: !!process.env.GOOGLE_CALENDAR_SA_EMAIL,
+  });
+}
+
+export interface AirtableConfig {
+  api_key: string;
+  base_id: string;
+  jobs_table_id: string;
+  estimates_table_id: string;
+  materials_table_id: string;
+  enabled?: boolean;
+}
+
+export async function getAirtableConfig(): Promise<AirtableConfig> {
+  return getSettingOrEnv<AirtableConfig>("integration.airtable", {
+    api_key: process.env.AIRTABLE_API_KEY ?? "",
+    base_id: process.env.AIRTABLE_BASE_ID ?? "",
+    jobs_table_id: process.env.AIRTABLE_JOBS_TABLE_ID ?? "",
+    estimates_table_id: process.env.AIRTABLE_ESTIMATES_TABLE_ID ?? "",
+    materials_table_id: process.env.AIRTABLE_MATERIALS_TABLE_ID ?? "",
+    enabled: !!process.env.AIRTABLE_API_KEY,
   });
 }

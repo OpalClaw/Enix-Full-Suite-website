@@ -60,6 +60,8 @@ surfaces.
 | Prototype pollution via JSON body | Zod `.strict()` rejects `__proto__`, `constructor`, unknown fields. |
 | Document tampering at rest | Server-stored hash; SmartDocs signing records each signature event with IP + UA + timestamp into the `signature_events` table. |
 | Leads.json corruption (race) | Serialized writes via in-process mutex + atomic temp+rename. Test: 100 concurrent writes. |
+| Inbound webhook forgery / replay | `verifyWebhook` middleware: provider signature/secret verified (constant-time), timestamp freshness window (default 300s) rejects replays, and a `webhook_events (provider, event_id)` unique ledger makes processing idempotent (duplicates 200 no-op). Rate-limited at 120/min/IP. |
+| Backend↔Documenso boundary | TLS to the Documenso API; webhooks verified via constant-time compare of the `X-Documenso-Secret` header against the stored secret. Contract status only advances to `signed` from a verified `DOCUMENT_COMPLETED` webhook, never from client input. |
 
 ### Repudiation
 
@@ -74,10 +76,12 @@ surfaces.
 | --- | --- |
 | Cross-tenant data leak | Tenant-id scoping at app layer + PostgreSQL RLS policies (enabled in migration 0002). Negative tests in `tests/integration/tenant-isolation.test.ts`. |
 | Cross-tenant existence probing | Cross-tenant access returns **404 (not 403)** — does not confirm resource exists. |
-| Secret exposure in logs | Pino redact list covers `password`, `password_hash`, `authorization`, `cookie`, `set-cookie`, `token`, `refresh_token` at any depth. |
+| Secret exposure in logs | Pino redact list covers `password`, `password_hash`, `authorization`, `cookie`, `set-cookie`, `token`, `refresh_token`, `api_key`, `client_secret`, `private_key`, `webhook_secret`, `secret`, `access_token`, `auth_token`, `account_sid`, `access_key_id`, `secret_access_key` at any depth. |
+| Secret exposure at rest (DB dump) | Integration credentials in `app_settings` are encrypted with AES-256-GCM (`utils/crypto.ts`); the key lives only in env/secret manager (`SETTINGS_ENCRYPTION_KEY`), never in the DB. Versioned envelope (`v1:`) allows key rotation. A DB dump yields ciphertext, not usable credentials. |
 | Stack trace exposure | Error handler returns generic `internal_error` with correlation ID; stack only in server logs. |
 | CSV injection in admin exports | Leading `=`, `+`, `-`, `@`, TAB, CR are prefixed with `'`. RFC 4180 quoting otherwise. |
 | Path traversal on documents | Document lookups are by UUID, never by path. Server-side document path is constructed `documents/<tenant_id>/<doc_id>.pdf` — no user input in filesystem path. |
+| R2 storage boundary | Private bucket, cross-tenant blocked by leading-prefix assertion (404 not 403, no existence oracle), short-lived presigned GET URLs (300s), upload content-type allowlist + 20MB cap. |
 
 ### Denial of service
 
@@ -97,6 +101,7 @@ surfaces.
 | --- | --- |
 | Client user editing employee data | `requireRole("admin", "manager", "office", "estimator")` on every CRM route; role read from server-validated JWT, never client. |
 | Employee deleting all leads | Delete operations require `requireRole("admin")`. |
+| Material order financial loss (wrong calc → wrong order, or unauthorized spend) | Deterministic, exhaustively unit-tested `estimateMaterials`; draft/confirm split where a DRAFT can never call `placeOrder`; confirm restricted to admin/manager (`requireRole`); order placement increments `material_orders_placed_total` and emails the office for an audit trail. |
 | IDOR (Insecure Direct Object Reference) on `/api/customers/:id` | Tenant context middleware scopes all queries; cross-tenant returns 404. |
 | Tenant impersonation via tampered cookie | JWT is server-signed; tenant_id (when introduced post-migration 0002) is a JWT claim, not a header/cookie field. |
 

@@ -337,7 +337,7 @@ export default function Leads() {
                   {filtered.map(lead => (
                     <tr
                       key={lead.id}
-                      className={`border-b border-gray-100 hover:bg-gray-50 cursor-pointer ${checkedLeads.has(lead.id) ? 'bg-blue-50' : ''}`}
+                      className={`border-b border-gray-100 hover:bg-gray-50 cursor-pointer ph-no-capture ${checkedLeads.has(lead.id) ? 'bg-blue-50' : ''}`}
                       onClick={() => navigate(`/crm/leads/${lead.id}`)}
                     >
                       <td className="py-3 px-4">

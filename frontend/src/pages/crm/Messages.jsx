@@ -13,7 +13,14 @@ import {
   TabsList,
   TabsTrigger,
 } from '@/components/ui/tabs';
-import { Send, MessageSquare, Smartphone, Loader2, Phone } from 'lucide-react';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
+} from '@/components/ui/dialog';
+import { Send, MessageSquare, Smartphone, Loader2, Phone, Mail, PhoneCall } from 'lucide-react';
 import { toast } from 'sonner';
 import { format } from 'date-fns';
 
@@ -22,6 +29,8 @@ export default function Messages() {
   const [messageText, setMessageText] = useState('');
   const [tab, setTab] = useState('thread');
   const [smsForm, setSmsForm] = useState({ to: '', body: '', job_id: '' });
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const [emailForm, setEmailForm] = useState({ to: '', subject: '', body: '', job_id: '' });
   const queryClient = useQueryClient();
 
   const { data: messages = [], isLoading } = useQuery({
@@ -66,6 +75,36 @@ export default function Messages() {
       ),
   });
 
+  const sendEmailMutation = useMutation({
+    mutationFn: ({ to, subject, body, job_id }) =>
+      base44.functions.invoke('sendEmail', { to, subject, body, job_id: job_id || undefined }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['messages'] });
+      setEmailDialogOpen(false);
+      setEmailForm({ to: '', subject: '', body: '', job_id: '' });
+      toast.success('Email sent');
+    },
+    onError: (e) =>
+      toast.error(
+        e?.message ||
+          'Email failed — confirm Mailgun/SMTP credentials in Settings → Integrations',
+      ),
+  });
+
+  const initiateCallMutation = useMutation({
+    mutationFn: ({ to, job_id }) =>
+      base44.functions.invoke('initiateCall', { to, job_id: job_id || undefined }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['messages'] });
+      toast.success('Call initiated');
+    },
+    onError: (e) =>
+      toast.error(
+        e?.message ||
+          'Call failed — confirm Twilio voice credentials in Settings → Integrations',
+      ),
+  });
+
   const jobMessages = {};
   messages.forEach((msg) => {
     if (msg.job_id) {
@@ -97,6 +136,32 @@ export default function Messages() {
       return;
     }
     sendSmsMutation.mutate(smsForm);
+  };
+
+  const handleCall = (job) => {
+    if (!job?.customer_phone) {
+      toast.error('No phone number on file for this customer');
+      return;
+    }
+    initiateCallMutation.mutate({ to: job.customer_phone, job_id: job.id });
+  };
+
+  const handleSmsQuickAction = (job) => {
+    if (!job?.customer_phone) {
+      toast.error('No phone number on file for this customer');
+      return;
+    }
+    setSmsForm({ to: job.customer_phone, body: '', job_id: job.id });
+    setTab('sms');
+  };
+
+  const handleEmailQuickAction = (job) => {
+    if (!job?.customer_email) {
+      toast.error('No email address on file for this customer');
+      return;
+    }
+    setEmailForm({ to: job.customer_email, subject: '', body: '', job_id: job.id });
+    setEmailDialogOpen(true);
   };
 
   return (
@@ -159,9 +224,46 @@ export default function Messages() {
               {selectedJob ? (
                 <Card className="border-0 shadow-sm h-[28rem] flex flex-col">
                   <CardHeader className="border-b">
-                    <CardTitle className="text-lg">
-                      {jobs.find((j) => j.id === selectedJob)?.customer_name}
-                    </CardTitle>
+                    {(() => {
+                      const selJob = jobs.find((j) => j.id === selectedJob);
+                      return (
+                        <div className="flex items-center justify-between gap-2">
+                          <CardTitle className="text-lg ph-no-capture">
+                            {selJob?.customer_name}
+                          </CardTitle>
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5"
+                              onClick={() => handleCall(selJob)}
+                              disabled={initiateCallMutation.isPending}
+                              title={selJob?.customer_phone || 'No phone on file'}
+                            >
+                              <PhoneCall className="w-4 h-4" /> Call
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5"
+                              onClick={() => handleSmsQuickAction(selJob)}
+                              title={selJob?.customer_phone || 'No phone on file'}
+                            >
+                              <Smartphone className="w-4 h-4" /> SMS
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="gap-1.5"
+                              onClick={() => handleEmailQuickAction(selJob)}
+                              title={selJob?.customer_email || 'No email on file'}
+                            >
+                              <Mail className="w-4 h-4" /> Email
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </CardHeader>
                   <CardContent className="flex-1 overflow-y-auto p-4 space-y-3">
                     {jobMessages[selectedJob]?.map((msg) => (
@@ -277,6 +379,66 @@ export default function Messages() {
           </Card>
         </TabsContent>
       </Tabs>
+
+      <Dialog open={emailDialogOpen} onOpenChange={setEmailDialogOpen}>
+        <DialogContent className="ph-no-capture">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Mail className="w-5 h-5" /> Email customer
+            </DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="email-to">To</Label>
+              <Input id="email-to" value={emailForm.to} readOnly className="bg-muted" />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="email-subject">Subject</Label>
+              <Input
+                id="email-subject"
+                value={emailForm.subject}
+                onChange={(e) => setEmailForm({ ...emailForm, subject: e.target.value })}
+                maxLength={200}
+                placeholder="Subject"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="email-body">Message</Label>
+              <Textarea
+                id="email-body"
+                value={emailForm.body}
+                onChange={(e) => setEmailForm({ ...emailForm, body: e.target.value })}
+                rows={6}
+                maxLength={50000}
+                placeholder="Write your message…"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEmailDialogOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              onClick={() => sendEmailMutation.mutate(emailForm)}
+              disabled={
+                sendEmailMutation.isPending ||
+                !emailForm.subject.trim() ||
+                !emailForm.body.trim()
+              }
+            >
+              {sendEmailMutation.isPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 mr-2 animate-spin" /> Sending…
+                </>
+              ) : (
+                <>
+                  <Send className="w-4 h-4 mr-2" /> Send email
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

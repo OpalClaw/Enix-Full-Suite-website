@@ -5,73 +5,91 @@ import {
   listSettings,
   getSetting,
   upsertSetting,
+  getPosthogConfig,
 } from "../services/settings.js";
 import * as twilio from "../services/twilio.js";
-import * as docusign from "../services/docusign.js";
+import * as documenso from "../services/documenso.js";
 import * as email from "../services/email.js";
 import * as eagleview from "../services/eagleview.js";
 import * as quickbooks from "../services/quickbooks.js";
 import * as abcSupply from "../services/abcSupply.js";
+import * as storage from "../services/storage.js";
+import * as googleCalendar from "../services/googleCalendar.js";
+import * as airtable from "../services/airtable.js";
+import { integrationHealthStatus } from "../services/metrics.js";
 import { NotFound } from "../utils/errors.js";
+import { dataLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
 
-router.get("/", requireAuth, requireRole("admin", "manager"), async (req, res, next) => {
-  try {
-    // Only admins see the unmasked secrets
-    const includeSecrets = req.user!.role === "admin";
-    const items = await listSettings(includeSecrets);
-    res.json({ items });
-  } catch (e) {
-    next(e);
-  }
-});
+// Rate-limit every settings endpoint (DB reads/writes + integration pings).
+router.use(dataLimiter);
 
-router.get("/:key", requireAuth, requireRole("admin", "manager"), async (req, res, next) => {
-  try {
-    const value = await getSetting(String(req.params.key));
-    if (value === null) throw NotFound();
-    res.json({ key: req.params.key, value });
-  } catch (e) {
-    next(e);
-  }
-});
+type PingResult = { ok: boolean; error?: string };
 
-router.put("/:key", requireAuth, requireRole("admin"), async (req, res, next) => {
-  try {
-    const data = updateSettingSchema.parse({
-      key: String(req.params.key),
-      value: req.body,
-    });
-    const result = await upsertSetting(data.key, data.value, req.user!.sub);
-    res.json(result);
-  } catch (e) {
-    next(e);
+// 5s per-integration timeout so one slow upstream cannot stall the dashboard.
+function withTimeout(p: Promise<PingResult>, ms = 5000): Promise<PingResult> {
+  return Promise.race([
+    p,
+    new Promise<PingResult>((resolve) =>
+      setTimeout(() => resolve({ ok: false, error: "timeout" }), ms),
+    ),
+  ]);
+}
+
+// ~30s cache so dashboard refreshes don't hammer every upstream on each load.
+let healthCache: { at: number; data: Record<string, PingResult> } | null = null;
+const HEALTH_TTL_MS = 30_000;
+
+async function posthogPing(): Promise<PingResult> {
+  const cfg = await getPosthogConfig();
+  return cfg.enabled && cfg.api_key ? { ok: true } : { ok: false, error: "not configured" };
+}
+
+async function collectHealth(): Promise<Record<string, PingResult>> {
+  if (healthCache && Date.now() - healthCache.at < HEALTH_TTL_MS) {
+    return healthCache.data;
   }
-});
+  const checks: Array<[string, Promise<PingResult>]> = [
+    ["documenso", documenso.ping()],
+    ["mailgun", email.ping()],
+    ["storage", storage.ping()],
+    ["google_calendar", googleCalendar.ping()],
+    ["airtable", airtable.ping()],
+    ["posthog", posthogPing()],
+    ["eagleview", eagleview.ping()],
+    ["abc_supply", abcSupply.ping()],
+    ["quickbooks", quickbooks.ping()],
+    ["twilio", twilio.ping()],
+  ];
+
+  const settled = await Promise.allSettled(checks.map(([, p]) => withTimeout(p)));
+  const data: Record<string, PingResult> = {};
+  settled.forEach((r, i) => {
+    const name = checks[i][0];
+    const result: PingResult =
+      r.status === "fulfilled" ? r.value : { ok: false, error: "ping threw" };
+    data[name] = result;
+    integrationHealthStatus.set({ integration: name }, result.ok ? 1 : 0);
+  });
+
+  healthCache = { at: Date.now(), data };
+  return data;
+}
 
 // ---- Connection status -----------------------------------------------------
-router.get("/status/integrations", requireAuth, requireRole("admin", "manager"), async (_req, res, next) => {
-  try {
-    const [tw, ds, em, ev, qb, abc] = await Promise.all([
-      twilio.ping(),
-      docusign.ping(),
-      email.ping(),
-      eagleview.ping(),
-      quickbooks.ping(),
-      abcSupply.ping(),
-    ]);
-    res.json({
-      twilio: tw,
-      docusign: ds,
-      smtp: em,
-      eagleview: ev,
-      quickbooks: qb,
-      abc_supply: abc,
-    });
-  } catch (e) {
-    next(e);
-  }
-});
+router.get(
+  "/status/integrations",
+  requireAuth,
+  requireRole("admin", "manager"),
+  async (_req, res, next) => {
+    try {
+      const data = await collectHealth();
+      res.json(data);
+    } catch (e) {
+      next(e);
+    }
+  },
+);
 
 export default router;

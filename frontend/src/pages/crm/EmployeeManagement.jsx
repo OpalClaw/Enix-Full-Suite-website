@@ -23,7 +23,6 @@ import {
 } from '@/components/ui/select';
 import {
   Plus,
-  Trash2,
   Mail,
   Loader2,
   Pencil,

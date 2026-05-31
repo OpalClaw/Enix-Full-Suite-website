@@ -5,6 +5,8 @@ import { db, schema } from "../db/index.js";
 import { createLeadSchema, updateLeadSchema, paginationSchema } from "../validators/schemas.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import { BadRequest, NotFound } from "../utils/errors.js";
+import { leadsReceivedTotal } from "../services/metrics.js";
+import { trackEvent } from "../services/posthog.js";
 
 const router = Router();
 
@@ -44,6 +46,8 @@ router.post("/", publicLimiter, async (req, res, next) => {
       user_agent: ua.slice(0, 1000),
     }).returning();
 
+    leadsReceivedTotal.inc();
+    trackEvent(`lead:${lead.id}`, "lead_received", { source: data.source ?? "website" });
     res.status(201).json({ ok: true, stored: true, lead_id: lead.id });
   } catch (e) { next(e); }
 });

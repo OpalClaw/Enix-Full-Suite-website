@@ -8,12 +8,18 @@ import {
   createMessageSchema,
   sendSmsSchema,
   initiateCallSchema,
+  sendMessageEmailSchema,
 } from "../validators/schemas.js";
 import { NotFound, BadRequest } from "../utils/errors.js";
 import * as twilioService from "../services/twilio.js";
+import * as emailService from "../services/email.js";
 import { logger } from "../utils/logger.js";
+import { dataLimiter, webhookLimiter } from "../middleware/rateLimits.js";
 
 const router = Router();
+
+// Rate-limit every messaging endpoint (SMS/email/call cost real money + DB writes).
+router.use(dataLimiter);
 
 const READ_ROLES = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager", "production_manager"];
 const WRITE_ROLES = ["admin", "manager", "estimator", "office", "office_staff", "sales_rep", "project_manager", "production_manager"];
@@ -96,6 +102,43 @@ router.post("/send-sms", requireAuth, requireRole(...WRITE_ROLES), async (req, r
   }
 });
 
+// ---- Email via Mailgun/SMTP -------------------------------------------------
+router.post("/email", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
+  try {
+    const data = sendMessageEmailSchema.parse(req.body);
+    const safeText = data.body;
+    const html = `<div style="font-family:system-ui,Segoe UI,Arial,sans-serif;white-space:pre-wrap">${safeText
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")}</div>`;
+    const sent = await emailService.sendEmail({
+      to: data.to,
+      subject: data.subject,
+      html,
+      text: data.body,
+    });
+    const [item] = await db
+      .insert(schema.messages)
+      .values({
+        job_id: data.job_id ?? null,
+        lead_id: data.lead_id ?? null,
+        recipient_email: data.to,
+        subject: data.subject,
+        body: data.body,
+        content: data.body,
+        channel: "email",
+        direction: "outbound",
+        sender_id: req.user!.sub,
+        sender_name: req.user!.email,
+        metadata: { type: "email", message_id: sent.messageId },
+      })
+      .returning();
+    res.status(201).json(item);
+  } catch (e) {
+    next(e);
+  }
+});
+
 // ---- Voice via Twilio -------------------------------------------------------
 router.post("/call", requireAuth, requireRole(...WRITE_ROLES), async (req, res, next) => {
   try {
@@ -126,6 +169,7 @@ router.post("/call", requireAuth, requireRole(...WRITE_ROLES), async (req, res, 
 // Mounted as urlencoded — Twilio posts application/x-www-form-urlencoded.
 router.post(
   "/twilio-webhook",
+  webhookLimiter,
   express.urlencoded({ extended: false }),
   async (req, res, next) => {
     try {
