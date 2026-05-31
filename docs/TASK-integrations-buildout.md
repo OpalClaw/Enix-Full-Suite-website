@@ -58,8 +58,8 @@ account is told to redeploy.
 - [✓] Phase 4 — DocuSign → Documenso full sweep (service, contracts, schema, migration)
 - [✓] Phase 5 — SMTP → Mailgun (REST transport + signed webhook + do-not-contact)
 - [✓] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped keys, presigned GET)
-- [→] Phase 7 — EagleView → materials → ABC Supply ordering bridge
-- [ ] Phase 8 — Google Calendar two-way sync
+- [✓] Phase 7 — EagleView → materials → ABC Supply ordering bridge (draft/confirm gate)
+- [→] Phase 8 — Google Calendar two-way appointment sync
 - [ ] Phase 9 — Airtable one-way mirror
 - [ ] Phase 10 — PostHog product analytics (backend + frontend)
 - [ ] Phase 11 — Migration 0005 + health endpoint + docs + CI + final sweep
@@ -159,7 +159,15 @@ account is told to redeploy.
   the rendered PDF to R2 (never blocks signing). 6 boundary tests (cross-tenant 404 + never
   signs, no-tenant 404, 401 unauth, disallowed type rejected, happy-path upload). VERIFIED:
   tc 0, build OK, 47/47.
-- [→] Phase 7 in progress.
+- [✓] Phase 7: config/roofingConstants.ts (named defaults, units documented, override via
+  waste_factors + roof_estimate_settings). services/materialEstimator.ts — PURE deterministic
+  squares/LF → bill of materials, waste applied to area-based only, ceil to whole units.
+  routes/materialOrders.ts mounted at /api/jobs: draft (WRITE roles, resolves job→estimate→
+  eagleview_reports, prefers measurement_data, enriches w/ ABC catalog+pricing, persists draft
+  rows, NEVER places order) + confirm (admin/manager ONLY, placeOrder, stamps ordered_at +
+  abc_supply_order_id, inc material_orders_placed_total, emails office). 9 tests incl exact
+  hand-computed quantities + role-gate 403 + draft-never-orders spy. VERIFIED: tc 0, build OK,
+  56/56.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -186,4 +194,9 @@ account is told to redeploy.
   everything else is additive (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS).
 - Phase 5: revert email.ts (SMTP path is intact in history) + delete the mailgun router
   + unmount it. do_not_contact columns are additive and can stay. No data loss.
-- Phase 6: revert storage.ts and files.ts.
+- Phase 6: revert storage.ts/files.ts/contracts.ts + `npm uninstall @aws-sdk/client-s3
+  @aws-sdk/s3-request-presigner`. document_key columns are additive/nullable — safe to leave
+  or drop in a down-migration. No data loss; uploaded R2 objects persist independently.
+- Phase 7: revert roofingConstants.ts, materialEstimator.ts, materialOrders.ts, and the
+  /api/jobs mount. The abc_supply_order_id/order_status columns are additive; existing material
+  rows default order_status='draft'. No external order is placed by any reverted code path.

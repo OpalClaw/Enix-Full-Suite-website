@@ -101,6 +101,7 @@ surfaces.
 | --- | --- |
 | Client user editing employee data | `requireRole("admin", "manager", "office", "estimator")` on every CRM route; role read from server-validated JWT, never client. |
 | Employee deleting all leads | Delete operations require `requireRole("admin")`. |
+| Material order financial loss (wrong calc → wrong order, or unauthorized spend) | Deterministic, exhaustively unit-tested `estimateMaterials`; draft/confirm split where a DRAFT can never call `placeOrder`; confirm restricted to admin/manager (`requireRole`); order placement increments `material_orders_placed_total` and emails the office for an audit trail. |
 | IDOR (Insecure Direct Object Reference) on `/api/customers/:id` | Tenant context middleware scopes all queries; cross-tenant returns 404. |
 | Tenant impersonation via tampered cookie | JWT is server-signed; tenant_id (when introduced post-migration 0002) is a JWT claim, not a header/cookie field. |
 
