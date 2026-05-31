@@ -230,6 +230,14 @@ export const initiateCallSchema = z.object({
   twiml_url: z.string().url().optional(),
 });
 
+export const sendMessageEmailSchema = z.object({
+  to: z.string().email().max(255),
+  subject: z.string().min(1).max(200),
+  body: z.string().min(1).max(50000),
+  job_id: z.string().uuid().optional().nullable(),
+  lead_id: z.string().uuid().optional().nullable(),
+});
+
 // ============================================================================
 // Warranties
 // ============================================================================

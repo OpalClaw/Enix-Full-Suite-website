@@ -197,7 +197,10 @@ const functions = {
         return { data: await request("POST", "/auth/invite-client", payload) };
       case "sendSMS":
       case "sendSms":
-        return { data: await request("POST", "/messages/sms", payload) };
+        return { data: await request("POST", "/messages/send-sms", payload) };
+      case "sendEmail":
+      case "sendMessageEmail":
+        return { data: await request("POST", "/messages/email", payload) };
       case "initiateCall":
         return { data: await request("POST", "/messages/call", payload) };
       case "sendContractForSignature":
