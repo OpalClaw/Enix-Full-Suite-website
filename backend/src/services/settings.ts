@@ -294,6 +294,24 @@ export async function getStorageConfig(): Promise<StorageConfig> {
     access_key_id: process.env.R2_ACCESS_KEY_ID ?? "",
     secret_access_key: process.env.R2_SECRET_ACCESS_KEY ?? "",
     bucket_name: process.env.R2_BUCKET_NAME ?? "",
-    enabled: false,
+    enabled: !!process.env.R2_ACCOUNT_ID,
+  });
+}
+
+export interface GoogleCalendarConfig {
+  service_account_email: string;
+  private_key: string;
+  calendar_id: string;
+  webhook_token?: string;
+  enabled?: boolean;
+}
+
+export async function getGoogleCalendarConfig(): Promise<GoogleCalendarConfig> {
+  return getSettingOrEnv<GoogleCalendarConfig>("integration.google_calendar", {
+    service_account_email: process.env.GOOGLE_CALENDAR_SA_EMAIL ?? "",
+    private_key: process.env.GOOGLE_CALENDAR_PRIVATE_KEY ?? "",
+    calendar_id: process.env.GOOGLE_CALENDAR_ID ?? "primary",
+    webhook_token: process.env.GOOGLE_CALENDAR_WEBHOOK_TOKEN,
+    enabled: !!process.env.GOOGLE_CALENDAR_SA_EMAIL,
   });
 }

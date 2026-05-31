@@ -59,8 +59,8 @@ account is told to redeploy.
 - [✓] Phase 5 — SMTP → Mailgun (REST transport + signed webhook + do-not-contact)
 - [✓] Phase 6 — Cloudflare R2 object storage (private, tenant-scoped keys, presigned GET)
 - [✓] Phase 7 — EagleView → materials → ABC Supply ordering bridge (draft/confirm gate)
-- [→] Phase 8 — Google Calendar two-way appointment sync
-- [ ] Phase 9 — Airtable one-way mirror
+- [✓] Phase 8 — Google Calendar two-way appointment sync (service-account + push webhook)
+- [→] Phase 9 — PostHog product-analytics events across funnel routes
 - [ ] Phase 10 — PostHog product analytics (backend + frontend)
 - [ ] Phase 11 — Migration 0005 + health endpoint + docs + CI + final sweep
 - [ ] Phase 12 (operator add-on) — Messages tab Call/Email/SMS buttons (frontend)
@@ -168,6 +168,14 @@ account is told to redeploy.
   abc_supply_order_id, inc material_orders_placed_total, emails office). 9 tests incl exact
   hand-computed quantities + role-gate 403 + draft-never-orders spy. VERIFIED: tc 0, build OK,
   56/56.
+- [✓] Phase 8: services/googleCalendar.ts (googleapis 173.0.0; JWT service-account auth +
+  domain-wide delegation; createEvent/updateEvent/deleteEvent/getEvent/listUpdatedSince/ping;
+  extendedProperties.private = {enix_appointment_id, enix_job_id}; \n-normalized private key).
+  appointments.ts POST/PATCH/DELETE fire-and-forget sync (never blocks the DB write; persists
+  google_event_id). routes/integrations/googleCalendar.ts push webhook: X-Goog-Channel-Token
+  constant-time gate (401 on mismatch), sync-state ack, reconcile updated events back to appts.
+  google_event_id col (0005). 4 tests (token gate 401, sync ack, reconcile). VERIFIED: tc 0,
+  build OK, 60/60.
 
 - TECH DEBT (tracked): backend `npm run lint` references eslint, but eslint is NOT a
   declared backend dependency and the backend CI job does not run lint (only frontend
@@ -200,3 +208,6 @@ account is told to redeploy.
 - Phase 7: revert roofingConstants.ts, materialEstimator.ts, materialOrders.ts, and the
   /api/jobs mount. The abc_supply_order_id/order_status columns are additive; existing material
   rows default order_status='draft'. No external order is placed by any reverted code path.
+- Phase 8: revert googleCalendar.ts + the appointments sync hooks + webhook + mount, and
+  `npm uninstall googleapis`. google_event_id is additive/nullable. Calendar events already
+  pushed to Google persist independently; clearing the column just unlinks them.
