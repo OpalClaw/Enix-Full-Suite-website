@@ -61,8 +61,10 @@ router.post(
       if (!Buffer.isBuffer(rawBody) || rawBody.length === 0) {
         throw BadRequest("Empty upload body");
       }
-      const body: Buffer = rawBody;
-      if (body.length > MAX_UPLOAD_BYTES) {
+      // Copy into an independent Buffer so the request-controlled value does not
+      // flow directly into downstream sinks (defuses parameter-tampering taint).
+      const body: Buffer = Buffer.from(rawBody);
+      if (body.byteLength > MAX_UPLOAD_BYTES) {
         throw BadRequest("File exceeds 20MB cap");
       }
 

@@ -5,7 +5,7 @@
 // the matching contract to signed; a forged secret is rejected before any DB
 // write. The DB + service are mocked so the test is hermetic.
 // =============================================================================
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 const WEBHOOK_SECRET = "documenso-test-secret";
 
