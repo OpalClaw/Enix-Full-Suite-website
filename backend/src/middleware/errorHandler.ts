@@ -18,6 +18,7 @@ import type { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { HttpError } from "../utils/errors.js";
 import { logger } from "../utils/logger.js";
+import { captureException } from "../services/posthog.js";
 
 interface PgError {
   code?: string;
@@ -116,6 +117,14 @@ export function errorHandler(
     { request_id: requestId, err, path: req.path },
     "unhandled error",
   );
+  // Application-layer error capture (fire-and-forget, never blocks/throws).
+  // Sanitized context only — never raw body/headers (may carry secrets).
+  captureException(err, {
+    request_id: requestId,
+    path: req.path,
+    tenant_id: req.user?.tenant_id,
+    role: req.user?.role,
+  });
   res.status(500).json({
     error: "internal_error",
     message: "Internal server error",

@@ -17,6 +17,7 @@ export interface AccessClaims {
   sub: string;       // user id
   email: string;
   role: string;
+  tenant_id?: string; // tenant scope (optional: legacy tokens predate this claim)
   type: "access";
 }
 

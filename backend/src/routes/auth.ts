@@ -158,7 +158,7 @@ router.post("/login", async (req, res, next) => {
     await recordSuccess(user.id);
 
     const sessionId = generateSessionId();
-    const access = signAccess({ sub: user.id, email: user.email, role: user.role });
+    const access = signAccess({ sub: user.id, email: user.email, role: user.role, tenant_id: user.tenant_id ?? undefined });
     const refresh = signRefresh({ sub: user.id, jti: sessionId });
     const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
 
@@ -233,7 +233,7 @@ router.post("/client-login", async (req, res, next) => {
     if (!user.active) throw Unauthorized("Account disabled");
 
     const sessionId = generateSessionId();
-    const access = signAccess({ sub: user.id, email: user.email, role: user.role });
+    const access = signAccess({ sub: user.id, email: user.email, role: user.role, tenant_id: user.tenant_id ?? undefined });
     const refresh = signRefresh({ sub: user.id, jti: sessionId });
 
     await db.insert(schema.sessions).values({
@@ -328,7 +328,7 @@ router.post("/refresh", async (req, res, next) => {
 
     // ---- Rotate ----
     const newSessionId = generateSessionId();
-    const access = signAccess({ sub: user.id, email: user.email, role: user.role });
+    const access = signAccess({ sub: user.id, email: user.email, role: user.role, tenant_id: user.tenant_id ?? undefined });
     const refresh = signRefresh({ sub: user.id, jti: newSessionId });
     await db.transaction(async (tx) => {
       await tx

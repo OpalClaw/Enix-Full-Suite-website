@@ -251,3 +251,16 @@ export async function getAbcSupplyConfig(): Promise<AbcSupplyConfig> {
     enabled: !!process.env.ABC_SUPPLY_API_KEY,
   });
 }
+
+export interface PosthogConfig {
+  api_key: string;
+  host: string;
+  enabled?: boolean;
+}
+export async function getPosthogConfig(): Promise<PosthogConfig> {
+  return getSettingOrEnv<PosthogConfig>("integration.posthog", {
+    api_key: process.env.POSTHOG_API_KEY ?? "",
+    host: process.env.POSTHOG_HOST ?? "https://us.i.posthog.com",
+    enabled: !!process.env.POSTHOG_API_KEY,
+  });
+}
