@@ -66,14 +66,17 @@ log "checkout updated: ${PRE} -> ${POST}"
 
 # ---- 3. Build pipeline (in backend/) ----------------------------------------
 cd "${ENIX_BACKEND_DIR}"
-log "npm ci..."
-npm ci --no-audit --no-fund || die "npm ci failed"
+# The live service runs with NODE_ENV=production, which makes `npm ci` skip
+# devDependencies (typescript, vitest, tsc). The build + typecheck + tests need
+# those, so force a full install for this phase regardless of ambient NODE_ENV.
+log "npm ci (including devDependencies for build)..."
+NODE_ENV=development npm ci --include=dev --no-audit --no-fund || die "npm ci failed"
 log "typecheck..."
 npm run typecheck || die "typecheck failed"
 log "build..."
 npm run build || die "build failed"
 log "tests..."
-npm test || die "tests failed"
+NODE_ENV=test npm test || die "tests failed"
 
 # ---- 4. Migrations (idempotent) ---------------------------------------------
 log "db:migrate..."
