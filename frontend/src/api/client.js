@@ -207,6 +207,21 @@ const functions = {
         return { data: await request("POST", `/contracts/${encodeURIComponent(payload.contractId)}/send`, payload) };
       case "generateContractPDF":
         return { data: await request("POST", `/contracts/${encodeURIComponent(payload.contractId)}/pdf`) };
+      case "listContractTemplates":
+        return { data: await request("GET", "/contracts/templates") };
+      case "getContractTemplate":
+        return { data: await request("GET", `/contracts/templates/${encodeURIComponent(payload.key)}`) };
+      case "getContractAutofill":
+        return {
+          data: await request(
+            "GET",
+            `/contracts/templates/${encodeURIComponent(payload.key)}/autofill/${encodeURIComponent(payload.recipientType)}/${encodeURIComponent(payload.recipientId)}`,
+          ),
+        };
+      case "createContractFromTemplate":
+        return { data: await request("POST", "/contracts/from-template", payload) };
+      case "updateContractFields":
+        return { data: await request("PATCH", `/contracts/${encodeURIComponent(payload.contractId)}/fields`, payload) };
       case "syncAbcMaterials":
         return { data: await request("POST", "/materials/sync-abc") };
       case "orderAbcMaterial":

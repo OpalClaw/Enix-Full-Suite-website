@@ -333,6 +333,26 @@ export const createContractSchema = z.object({
   body_content: z.record(z.string(), z.unknown()).optional(),
   line_items: z.array(z.record(z.string(), z.unknown())).optional(),
 });
+
+export const createContractFromTemplateSchema = z.object({
+  template_key: z.string().min(1).max(64),
+  recipient_type: z.enum(["customer", "lead", "manual"]),
+  recipient_id: z.string().uuid().optional().nullable(),
+  // Field values keyed by template field key. Strings only (rendered text).
+  field_values: z.record(z.string(), z.string()).optional(),
+  // Optional explicit links + summary fields.
+  job_id: z.string().uuid().optional().nullable(),
+  estimate_id: z.string().uuid().optional().nullable(),
+  title: z.string().max(200).optional(),
+  contract_price: z.number().nonnegative().optional(),
+});
+
+export const updateContractFieldsSchema = z.object({
+  field_values: z.record(z.string(), z.string()),
+  title: z.string().max(200).optional(),
+  contract_price: z.number().nonnegative().optional(),
+});
+
 export const updateContractSchema = createContractSchema.partial();
 
 export const sendContractSchema = z.object({

@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { desc, eq, sql } from "drizzle-orm";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import path from "node:path";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { db, schema } from "../db/index.js";
 import { requireAuth, requireRole } from "../auth/middleware.js";
 import {
@@ -8,10 +11,21 @@ import {
   createContractSchema,
   updateContractSchema,
   sendContractSchema,
+  createContractFromTemplateSchema,
+  updateContractFieldsSchema,
 } from "../validators/schemas.js";
 import { NotFound, BadRequest } from "../utils/errors.js";
 import * as documensoService from "../services/documenso.js";
 import * as storage from "../services/storage.js";
+import {
+  getTemplate,
+  templateSummaries,
+} from "../contracts/templates.js";
+import {
+  autofillFromCustomer,
+  autofillFromLead,
+  projectFields,
+} from "../services/contractAutofill.js";
 import { verifyWebhook } from "../middleware/webhook.js";
 import { webhookLimiter, dataLimiter } from "../middleware/rateLimits.js";
 import { contractsSignedTotal } from "../services/metrics.js";
@@ -40,6 +54,204 @@ router.get("/", requireAuth, requireRole(...READ), async (req, res, next) => {
       db.select({ count: sql<number>`count(*)::int` }).from(schema.contracts),
     ]);
     res.json({ items, total: count, limit, offset });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- Contract templates (the eight Enix contracts) ------------------------
+// Static, version-controlled. Listed BEFORE "/:id" so the literal path wins.
+router.get("/templates", requireAuth, requireRole(...READ), (_req, res) => {
+  res.json({ items: templateSummaries() });
+});
+
+router.get("/templates/:key", requireAuth, requireRole(...READ), (req, res, next) => {
+  try {
+    const tpl = getTemplate(String(req.params.key));
+    if (!tpl) throw NotFound("Unknown contract template");
+    res.json(tpl);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// Serve the source PDF for a template (preview). Path comes from the registry
+// (allowlisted) — the URL key only selects a known template, never a raw path.
+const TEMPLATES_DIR = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../assets/contract-templates",
+);
+router.get("/templates/:key/pdf", requireAuth, requireRole(...READ), async (req, res, next) => {
+  try {
+    const tpl = getTemplate(String(req.params.key));
+    if (!tpl) throw NotFound("Unknown contract template");
+    const filename = path.basename(tpl.sourcePdf); // basename defeats traversal
+    const abs = path.join(TEMPLATES_DIR, filename);
+    if (!abs.startsWith(TEMPLATES_DIR + path.sep)) throw NotFound();
+    const buf = await readFile(abs);
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename="${filename}"`);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.end(buf);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code === "ENOENT") return next(NotFound());
+    next(e);
+  }
+});
+
+// ---- Autofill preview: resolve a recipient's field values for a template ---
+router.get(
+  "/templates/:key/autofill/:type/:recipientId",
+  requireAuth,
+  requireRole(...READ),
+  async (req, res, next) => {
+    try {
+      const tpl = getTemplate(String(req.params.key));
+      if (!tpl) throw NotFound("Unknown contract template");
+      const type = String(req.params.type);
+      const recipientId = String(req.params.recipientId);
+      if (type !== "customer" && type !== "lead") {
+        throw BadRequest("recipient type must be 'customer' or 'lead'");
+      }
+
+      let values;
+      if (type === "customer") {
+        const [c] = await db
+          .select()
+          .from(schema.customers)
+          .where(eq(schema.customers.id, recipientId))
+          .limit(1);
+        if (!c) throw NotFound("Customer not found");
+        values = autofillFromCustomer(c);
+      } else {
+        const [l] = await db
+          .select()
+          .from(schema.leads)
+          .where(eq(schema.leads.id, recipientId))
+          .limit(1);
+        if (!l) throw NotFound("Lead not found");
+        values = autofillFromLead(l);
+      }
+
+      res.json({ field_values: projectFields(tpl, values) });
+    } catch (e) {
+      next(e);
+    }
+  },
+);
+
+// ---- Create a contract from a template (with optional recipient autofill) --
+router.post("/from-template", requireAuth, requireRole(...WRITE), async (req, res, next) => {
+  try {
+    const data = createContractFromTemplateSchema.parse(req.body);
+    const tpl = getTemplate(data.template_key);
+    if (!tpl) throw BadRequest("Unknown contract template");
+
+    // Resolve autofill from the recipient (server-authoritative), then overlay
+    // any explicit field_values the client sent (manual edits win).
+    let autofilled: Record<string, string> = {};
+    let customer_id: string | null = null;
+    let lead_id: string | null = null;
+    let recipientName: string | undefined;
+    let recipientEmail: string | undefined;
+    let recipientPhone: string | undefined;
+    let recipientAddress: string | undefined;
+
+    if (data.recipient_type === "customer" && data.recipient_id) {
+      const [c] = await db
+        .select()
+        .from(schema.customers)
+        .where(eq(schema.customers.id, data.recipient_id))
+        .limit(1);
+      if (!c) throw BadRequest("Customer not found");
+      customer_id = c.id;
+      autofilled = projectFields(tpl, autofillFromCustomer(c));
+      recipientName = c.name ?? undefined;
+      recipientEmail = c.email ?? undefined;
+      recipientPhone = c.phone ?? undefined;
+      recipientAddress = c.property_address ?? undefined;
+    } else if (data.recipient_type === "lead" && data.recipient_id) {
+      const [l] = await db
+        .select()
+        .from(schema.leads)
+        .where(eq(schema.leads.id, data.recipient_id))
+        .limit(1);
+      if (!l) throw BadRequest("Lead not found");
+      lead_id = l.id;
+      const af = autofillFromLead(l);
+      autofilled = projectFields(tpl, af);
+      recipientName = af.name || undefined;
+      recipientEmail = l.email ?? undefined;
+      recipientPhone = l.phone ?? undefined;
+      recipientAddress = l.address ?? undefined;
+    }
+
+    const field_values: Record<string, string> = {
+      ...autofilled,
+      ...(data.field_values ?? {}),
+    };
+
+    // Derive summary columns from field values where present.
+    const summaryName =
+      field_values.customer_name ||
+      field_values.owner_name ||
+      field_values.client_name ||
+      field_values.project_name ||
+      recipientName ||
+      "";
+    const summaryEmail = field_values.customer_email || recipientEmail || "";
+    const summaryPhone =
+      field_values.customer_phone || field_values.owner_phone || recipientPhone || "";
+    const summaryAddress =
+      field_values.customer_address ||
+      field_values.owner_address ||
+      field_values.address ||
+      recipientAddress ||
+      "";
+
+    let contract_number = generateContractNumber();
+    for (let i = 0; i < 5; i++) {
+      const [existing] = await db
+        .select({ id: schema.contracts.id })
+        .from(schema.contracts)
+        .where(eq(schema.contracts.contract_number, contract_number))
+        .limit(1);
+      if (!existing) break;
+      contract_number = generateContractNumber();
+    }
+
+    const [item] = await db
+      .insert(schema.contracts)
+      .values({
+        contract_number,
+        title: data.title || tpl.name,
+        customer_id: customer_id ?? undefined,
+        customer_name: summaryName || undefined,
+        customer_email: summaryEmail || undefined,
+        customer_phone: summaryPhone || undefined,
+        property_address: summaryAddress || undefined,
+        job_id: data.job_id ?? undefined,
+        estimate_id: data.estimate_id ?? undefined,
+        contract_price: data.contract_price != null ? String(data.contract_price) : undefined,
+        status: "draft",
+        body_content: {
+          template_key: tpl.key,
+          template_name: tpl.name,
+          category: tpl.category,
+          attaches_page_2_terms: tpl.attachesPage2Terms,
+          recipient_type: data.recipient_type,
+          recipient_id: data.recipient_id ?? null,
+          lead_id,
+          fields: field_values,
+        },
+      })
+      .returning();
+
+    trackEvent(req.user!.sub, "contract_created", {
+      template_key: tpl.key,
+      recipient_type: data.recipient_type,
+    });
+    res.status(201).json(item);
   } catch (e) {
     next(e);
   }
@@ -90,6 +302,48 @@ router.patch("/:id", requireAuth, requireRole(...WRITE), async (req, res, next) 
       .where(eq(schema.contracts.id, String(req.params.id)))
       .returning();
     if (!item) throw NotFound();
+    res.json(item);
+  } catch (e) {
+    next(e);
+  }
+});
+
+// ---- Edit the autofilled field values of a template-based contract --------
+router.patch("/:id/fields", requireAuth, requireRole(...WRITE), async (req, res, next) => {
+  try {
+    const data = updateContractFieldsSchema.parse(req.body);
+    const [existing] = await db
+      .select()
+      .from(schema.contracts)
+      .where(eq(schema.contracts.id, String(req.params.id)))
+      .limit(1);
+    if (!existing) throw NotFound();
+
+    const prevBody = (existing.body_content ?? {}) as Record<string, unknown>;
+    const prevFields = (prevBody.fields ?? {}) as Record<string, string>;
+    const mergedFields = { ...prevFields, ...data.field_values };
+
+    const update: any = {
+      body_content: { ...prevBody, fields: mergedFields },
+      updated_at: new Date(),
+    };
+    if (data.title != null) update.title = data.title;
+    if (data.contract_price != null) update.contract_price = String(data.contract_price);
+    // Keep summary columns in sync with edited field values.
+    const n =
+      mergedFields.customer_name ||
+      mergedFields.owner_name ||
+      mergedFields.client_name ||
+      mergedFields.project_name;
+    if (n) update.customer_name = n;
+    const em = mergedFields.customer_email;
+    if (em) update.customer_email = em;
+
+    const [item] = await db
+      .update(schema.contracts)
+      .set(update)
+      .where(eq(schema.contracts.id, String(req.params.id)))
+      .returning();
     res.json(item);
   } catch (e) {
     next(e);

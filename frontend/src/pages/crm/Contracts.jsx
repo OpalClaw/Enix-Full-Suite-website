@@ -5,25 +5,19 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import {
   Dialog,
   DialogContent,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
+
+
 import { FileText, Plus, Send, Loader2, FileEdit } from 'lucide-react';
 import { toast } from 'sonner';
 import { CreateJobFromContract } from '@/components/crm/WorkflowActions';
+import NewContractDialog from '@/components/crm/NewContractDialog';
+import EditContractFieldsDialog from '@/components/crm/EditContractFieldsDialog';
 
 const statusColors = {
   draft: 'bg-gray-100 text-gray-700',
@@ -35,49 +29,15 @@ const statusColors = {
   void: 'bg-red-100 text-red-700',
 };
 
-const EMPTY = {
-  template_id: '',
-  customer_name: '',
-  customer_email: '',
-  customer_phone: '',
-  property_address: '',
-  title: '',
-  contract_price: '',
-  estimate_id: '',
-  job_id: '',
-};
-
 export default function Contracts() {
   const queryClient = useQueryClient();
   const [selectedContract, setSelectedContract] = useState(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState(EMPTY);
+  const [editing, setEditing] = useState(null);
 
   const { data: contracts = [], isLoading } = useQuery({
     queryKey: ['contracts'],
     queryFn: () => base44.entities.Contract.list('-created_at', 100),
-  });
-
-  const { data: templates = [] } = useQuery({
-    queryKey: ['contract-templates'],
-    queryFn: () =>
-      base44.entities.SmartDocument.filter({ document_type: 'contract_template' }),
-  });
-
-  const { data: estimates = [] } = useQuery({
-    queryKey: ['estimates', 'for-contracts'],
-    queryFn: () => base44.entities.Estimate.list('-created_at', 100),
-  });
-
-  const createMutation = useMutation({
-    mutationFn: (data) => base44.entities.Contract.create(data),
-    onSuccess: (created) => {
-      queryClient.invalidateQueries({ queryKey: ['contracts'] });
-      toast.success(`Contract ${created.contract_number} created`);
-      setForm(EMPTY);
-      setOpen(false);
-    },
-    onError: (e) => toast.error(e?.message || 'Failed to create contract'),
   });
 
   const sendMutation = useMutation({
@@ -91,23 +51,9 @@ export default function Contracts() {
     onError: (e) =>
       toast.error(
         e?.message ||
-          'Send failed — confirm DocuSign credentials in Settings → Integrations',
+          'Send failed — confirm Documenso credentials in Settings → Integrations',
       ),
   });
-
-  const submit = (e) => {
-    e.preventDefault();
-    if (!form.customer_name || !form.title) {
-      toast.error('Customer and title are required');
-      return;
-    }
-    createMutation.mutate({
-      ...form,
-      template_id: form.template_id || undefined,
-      estimate_id: form.estimate_id || undefined,
-      contract_price: form.contract_price ? Number(form.contract_price) : undefined,
-    });
-  };
 
   const signed = contracts.filter((c) => c.signed).length;
   const pending = contracts.filter(
@@ -237,9 +183,9 @@ export default function Contracts() {
                   <Badge className={statusColors[selectedContract.status]}>
                     {selectedContract.status?.replace(/_/g, ' ')}
                   </Badge>
-                  {selectedContract.docusign_envelope_id && (
+                  {selectedContract.documenso_document_id && (
                     <p className="text-xs text-muted-foreground mt-1">
-                      DocuSign envelope: {selectedContract.docusign_envelope_id.slice(0, 10)}…
+                      Documenso doc: {String(selectedContract.documenso_document_id).slice(0, 10)}…
                     </p>
                   )}
                 </div>
@@ -252,6 +198,17 @@ export default function Contracts() {
                     : '—'}
                 </p>
               </div>
+              {selectedContract.body_content?.template_key && (
+                <div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setEditing(selectedContract)}
+                  >
+                    <FileEdit className="w-4 h-4 mr-1" /> Edit contract fields
+                  </Button>
+                </div>
+              )}
               {!selectedContract.signed && (
                 <div className="pt-3 border-t">
                   <Button
@@ -288,108 +245,13 @@ export default function Contracts() {
         </Dialog>
       )}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>New contract</DialogTitle>
-          </DialogHeader>
-          <form onSubmit={submit} className="grid grid-cols-2 gap-3">
-            <div className="col-span-2 space-y-1">
-              <Label>Template</Label>
-              <Select
-                value={form.template_id}
-                onValueChange={(v) => setForm({ ...form, template_id: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="(none — blank contract)" />
-                </SelectTrigger>
-                <SelectContent>
-                  {templates.map((t) => (
-                    <SelectItem key={t.id} value={t.id}>
-                      {t.document_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="col-span-2 space-y-1">
-              <Label>Title *</Label>
-              <Input
-                value={form.title}
-                onChange={(e) => setForm({ ...form, title: e.target.value })}
-                placeholder="Residential roofing — 123 Main St"
-                required
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Customer name *</Label>
-              <Input
-                value={form.customer_name}
-                onChange={(e) => setForm({ ...form, customer_name: e.target.value })}
-                required
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Customer email</Label>
-              <Input
-                type="email"
-                value={form.customer_email}
-                onChange={(e) => setForm({ ...form, customer_email: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Customer phone</Label>
-              <Input
-                value={form.customer_phone}
-                onChange={(e) => setForm({ ...form, customer_phone: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1">
-              <Label>Contract price ($)</Label>
-              <Input
-                type="number"
-                step="0.01"
-                value={form.contract_price}
-                onChange={(e) => setForm({ ...form, contract_price: e.target.value })}
-              />
-            </div>
-            <div className="col-span-2 space-y-1">
-              <Label>Property address</Label>
-              <Input
-                value={form.property_address}
-                onChange={(e) => setForm({ ...form, property_address: e.target.value })}
-              />
-            </div>
-            <div className="col-span-2 space-y-1">
-              <Label>Link to estimate</Label>
-              <Select
-                value={form.estimate_id}
-                onValueChange={(v) => setForm({ ...form, estimate_id: v })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder="(optional)" />
-                </SelectTrigger>
-                <SelectContent>
-                  {estimates.map((e) => (
-                    <SelectItem key={e.id} value={e.id}>
-                      {e.estimate_number || e.id.slice(0, 8)} — $
-                      {Number(e.total || 0).toLocaleString()}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <DialogFooter className="col-span-2">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={createMutation.isPending}>
-                {createMutation.isPending ? 'Creating…' : 'Create contract'}
-              </Button>
-            </DialogFooter>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <NewContractDialog open={open} onOpenChange={setOpen} />
+
+      <EditContractFieldsDialog
+        contract={editing}
+        open={!!editing}
+        onOpenChange={(v) => !v && setEditing(null)}
+      />
     </div>
   );
 }
