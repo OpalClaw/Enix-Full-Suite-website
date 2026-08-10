@@ -10,7 +10,7 @@
     "lint": "tsc --noEmit"
   },
   "dependencies": {
-    "hono": "^4.6.10",
+    "hono": "^4.13.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {
